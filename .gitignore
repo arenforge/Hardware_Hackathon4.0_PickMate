@@ -1,0 +1,16 @@
+# ESP-IDF build output
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock
+# laptop simulator and tests
+firmware/sim/test_core
+firmware/sim/test_asan
+firmware/sim/pickmate-sim
+firmware/sim/pickmate-core.wasm
+firmware/sim/*.dat
+.DS_Store
+pickmate.zip
+firmware/sim/lcd_preview
+firmware/sim/lcd-*.ppm
