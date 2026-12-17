@@ -16,6 +16,12 @@ and `docs/API.md` for the HTTP API.
 
 ## The machine
 
+**Hardware is now v6 with carrier PCB v2** (`hardware/README.md`): two droppers (M1, M2) with an IR
+sensor at each exit, a belt (M3), a sorting box on a servo, and a different pin map. The firmware
+work for v6 is done in FirmGen; `docs/FIRMGEN.md` lists what changes. The description below is the
+v0.1 prototype the current firmware was written for.
+
+
 Magazine (M4 diameter, any length) -> drum with 6 grooves on a 28BYJ-48 stepper (one screw per
 60 degrees) -> 3D-printed link strip on a second 28BYJ-48 -> IR sensor 1 -> IR sensor 2 -> one
 output box. Screws in use: M4 x 10 mm and M4 x 25 mm. A buzzer sounds when the two counts differ.

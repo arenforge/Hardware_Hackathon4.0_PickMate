@@ -1,0 +1,13 @@
+Ref,Val,Package,PosX,PosY,Rot,Side
+"C1","220uF 50V","CP_Radial_D10.0mm_P5.00mm",59.000000,-26.000000,0.000000,top
+"C2","220uF 50V","CP_Radial_D10.0mm_P5.00mm",59.000000,-48.000000,0.000000,top
+"D1","M7","D_SMA",18.000000,-50.000000,180.000000,top
+"J1","DRUM A M1","PinHeader_1x06_P2.54mm_Vertical",11.000000,-8.000000,90.000000,top
+"J2","DRUM B M2","PinHeader_1x06_P2.54mm_Vertical",22.500000,-58.000000,90.000000,top
+"J3","CONVEYOR M3","PinHeader_1x06_P2.54mm_Vertical",39.500000,-58.000000,90.000000,top
+"J4","SERVO","PinHeader_1x03_P2.54mm_Vertical",10.000000,-58.000000,90.000000,top
+"J5","IR1","PinHeader_1x03_P2.54mm_Vertical",28.000000,-8.000000,90.000000,top
+"J6","IR2","PinHeader_1x03_P2.54mm_Vertical",37.500000,-8.000000,90.000000,top
+"J7","IR3","PinHeader_1x03_P2.54mm_Vertical",47.000000,-8.000000,90.000000,top
+"J10","USB-C Breakout 6P (GB007)","USBC_Breakout_6P_FemaleHeader",77.000000,-21.000000,0.000000,top
+"U1","Glyph S3 Lucid LCD","Glyph_S3_Lucid_Socket_LCDup",25.400000,-33.000000,0.000000,top

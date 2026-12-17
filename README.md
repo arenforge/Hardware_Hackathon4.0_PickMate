@@ -14,6 +14,28 @@ before the next order starts. (A box with up to 4 bays on a servo is still suppo
 **Boxes to fill** under Machine.) You run it from a
 web page that the ESP32-S3 serves over its own Wi-Fi.
 
+![PickMate v6 CAD render](hardware/cad/pickmate-v6-render.png)
+
+**Hardware v6 (current):** two slim droppers, an IR sensor at each exit, a 200 mm cardboard belt
+and a sorting box on a servo, all driven from carrier PCB v2 with the Glyph S3 Lucid. CAD, the
+KiCad project, Gerbers and the parts list are in [`hardware/`](hardware/README.md). The firmware
+described below (v0.1) was written for the earlier drum-and-strip prototype; it is being reworked
+for v6 in FirmGen ([what changes](docs/FIRMGEN.md)).
+
+## Who it is for
+
+Small workshops and assembly lines that pack fasteners by count: kits, spare-part bags, boxes for
+a production run. Counting by hand is slow and error-prone, and weighing fails for short screws
+and mixed lengths. PickMate counts every screw twice and flags any box where the counts disagree.
+
+## Demo and FirmGen
+
+| | |
+| --- | --- |
+| Demo video (1-2 min) | *link to add* |
+| FirmGen plan and iteration history | screenshots in [`docs/firmgen/`](docs/firmgen/) |
+| FirmGen chat export | [`docs/firmgen/`](docs/firmgen/) |
+
 ## What is in this folder
 
 | Folder | What it is |
@@ -24,7 +46,8 @@ web page that the ESP32-S3 serves over its own Wi-Fi.
 | `firmware/sim/` | The same logic on a laptop: tests, a simulator that serves the web app, and the browser demo build. |
 | `firmware/prebuilt/` | A ready firmware image, if you only want to flash. |
 | `tools/` | Small build scripts (pack the web app into the firmware, pack the demo for the browser, make the LCD font). |
-| `docs/` | Wiring and first run (`WIRING.md`), and the HTTP API (`API.md`). |
+| `docs/` | Wiring and first run (`WIRING.md`), the HTTP API (`API.md`), the firmware work list for v6 (`FIRMGEN.md`), FirmGen evidence (`firmgen/`). |
+| `hardware/` | The v6 CAD render, carrier PCB v2 (KiCad project, Gerbers, schematic, BOM, renders). |
 
 ## Try it without the board
 
@@ -70,8 +93,8 @@ idf.py build flash monitor
 
 If the board is not detected, hold BOOT while plugging in the USB cable.
 
-**With FirmGen:** open the `firmware/` folder as an existing ESP-IDF project for the ESP32-S3.
-This was not tried from here, so treat it as a starting point.
+**With FirmGen:** open the `firmware/` folder as an existing ESP-IDF project for the ESP32-S3,
+from a path with no brackets in it (ESP-IDF cannot build in a folder whose path contains `(` or `)`).
 
 **Without building:** flash `firmware/prebuilt/pickmate-esp32s3.bin` at address `0x0`:
 

@@ -1,0 +1,9 @@
+Qty,References,Part,Store code,Unit price (INR),Line total (INR),Footprint,Note
+1,U1,Glyph S3 Lucid LCD (ESP32-S3),GD008,1499,1499,Glyph_S3_Lucid_Socket_LCDup,Stacked LCD-side-up on female headers
+2,U1 + J10 sockets,Female header strip 1x40 (cut to 1x16 + 1x12 + 1x6),GEC024,24,48,-,2 strips so a cut that loses a pin is not a problem
+1,J1-J7,Male header strip 1x40 (cut to 3x 1x6 + 4x 1x3),GEC025,24,24,PinHeader_1x06 / 1x03,Motors / servo / IR plug in here
+2,C1 C2,220uF 50V electrolytic,GEE022,29,58,CP_Radial_D10.0mm_P5.00mm,Bulk caps on the 5V motor rail
+1,D1,M7 rectifier diode (SMA),GEE019,6,6,D_SMA,5V rail -> Lucid 5V pin; stops laptop USB back-feeding the motors
+1,J10,USB-C breakout board six-pin,GB007,99,99,USBC_Breakout_6P_FemaleHeader,5V 2A input; bridge VBUS->5V and GND->G on the bottom
+4,H1-H4,M3 screw + standoff,-,-,-,MountingHole_3.2mm_M3,Mechanical
+,,,,,1734,,PCB-mounted parts only (motors/drivers/servo/IR are in the main BOM)

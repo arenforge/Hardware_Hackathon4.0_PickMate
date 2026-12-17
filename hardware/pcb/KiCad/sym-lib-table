@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "PickMate")(type "KiCad")(uri "${KIPRJMOD}/PickMate.kicad_sym")(options "")(descr "Glyph ESP32-S3 symbol"))
+)
