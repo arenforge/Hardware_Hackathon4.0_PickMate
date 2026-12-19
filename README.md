@@ -70,6 +70,10 @@ rebuilding it for this machine was done in FirmGen, one tested step at a time:
 
 The two droppers with their stepper motors on the laser-cut frame, and one of the belt rollers.
 
+| A dropper over the belt, with the IR sensor at its exit and the belt's stepper motor | Carrier PCB v2 with the Glyph S3 Lucid plugged in |
+| --- | --- |
+| <img src="docs/photos/machine-dropper-belt-sensor.jpg" width="380" alt="A dropper mounted over the belt, with its IR sensor and the belt motor"> | <img src="docs/photos/pcb-v2-with-lucid.jpg" width="460" alt="Carrier PCB v2 with the Glyph S3 Lucid board plugged in"> |
+
 The page the board serves, shown here running against the laptop simulator:
 
 | Choose a magazine and a number | Counting, live |
