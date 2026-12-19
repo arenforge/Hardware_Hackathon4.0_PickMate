@@ -15,7 +15,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 
 | Request | Reply |
 | --- | --- |
-| `GET /api/info` | `{"name":"PickMate","fw":"0.6.6-candidate","sim":false}` |
+| `GET /api/info` | `{"name":"PickMate","fw":"0.6.7-candidate","sim":false}` |
 | `GET /api/state?since=N` | Everything the page shows. `ev` holds only log lines newer than `N`. |
 | `GET /api/history` | `{"hist":[...],"moves":[...]}`: finished orders and stock changes, newest first. |
 | `GET /api/history.csv` | The finished orders as CSV. The `ir1` column is the count. |
@@ -26,7 +26,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 
 ```json
 {
-  "name": "PickMate", "fw": "0.6.6-candidate", "sim": false, "up": 81234, "epoch": 1797489000,
+  "name": "PickMate", "fw": "0.6.7-candidate", "sim": false, "up": 81234, "epoch": 1797489000,
   "net": { "mode": "own", "ip": "192.168.4.1", "ssid": "PickMate", "sta": "off", "staIp": "" },
   "m": {
     "state": "running", "fault": "none", "wait": "none", "active": true,

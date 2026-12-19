@@ -27,7 +27,7 @@ const pm_cfgkey_t PM_CFG_KEYS[] = {
     K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(cfgRev, 0, 9, 2),
     K(beltSteps, 200, 100000, 4096), K(beltRpm10, 10, 300, 120), K(beltDir, -1, 1, 1),
     K(transportAMs, 100, 120000, 20000), K(transportBMs, 100, 120000, 20000),
-    K(noFlowMs, 1000, 120000, 2500), K(quietMs, 100, 5000, 600),
+    K(noFlowMs, 1000, 120000, 2500), K(lastTurn, 0, 4096, 683),
     K(jamBackSteps, 1, 512, 64), K(jamForwardSteps, 1, 512, 64),
     K(jamRpm10, 10, 100, 50), K(jamSettleMs, 10, 2000, 100),
     K(sensorActiveMs, 1, 100, 2), K(sensorClearMs, 1, 200, 5),
@@ -367,6 +367,13 @@ void pm_tick(void) {
         break;
     case PM_RUNNING:
         if (PM.ir1 >= PM.job.qty) {
+            if (pm_sensor_of(PM.dropper) < 0 && PM.cfg.lastTurn > 0) {
+                // Counting by turns: the last screw counted may still be in the drum. Finish the turn so it drops.
+                int32_t turn = PM.dropper == 0 ? PM.cfg.drumSteps : PM.cfg.stripSteps;
+                int32_t way = PM.dropper == 0 ? PM.cfg.drumDir : PM.cfg.stripDir;
+                int32_t rpm10 = PM.dropper == 0 ? PM.cfg.drumRpm10 : PM.cfg.stripRpm10;
+                PM.hal->stepper_move(PM.dropper, PM.cfg.lastTurn * way, step_us(rpm10, turn));
+            } else
             PM.hal->stepper_move(PM.dropper, 0, 0);
             PM.transport_at = now; PM.phase = 1; PM.state = PM_FLUSHING;
             PM.recovery_phase = 0;
@@ -414,7 +421,7 @@ void pm_tick(void) {
         break;
     case PM_FLUSHING: {
         uint32_t duration = (uint32_t)(PM.dropper == 0 ? PM.cfg.transportAMs : PM.cfg.transportBMs);
-        if (PM.phase == 0 && now - PM.quiet_at >= (uint32_t)PM.cfg.quietMs) {
+        if (PM.phase == 0 && now - PM.quiet_at >= 600u) {
             PM.transport_at = now; PM.phase = 1;
         }
         if (PM.phase == 1) {

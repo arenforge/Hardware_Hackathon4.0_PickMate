@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define PM_FW_VERSION   "0.6.6-candidate"
+#define PM_FW_VERSION   "0.6.7-candidate"
 #define PM_BAYS         4
 #define PM_MAX_SKUS     8
 #define PM_MAX_QUEUE    8
@@ -71,7 +71,8 @@ typedef struct {
     int32_t cfgRev;       // which one-time setting changes this saved data has had (the first prototype kept "hold" here)
     int32_t beltSteps, beltRpm10, beltDir;
     int32_t transportAMs, transportBMs;
-    int32_t noFlowMs, quietMs;
+    int32_t noFlowMs;
+    int32_t lastTurn;     // without a sensor: half-steps the dropper keeps turning after the last count, so that screw drops (was "quietMs")
     int32_t magazineA, magazineB; // SKU index + 1, zero means unassigned
     int32_t irBLow;
     int32_t jamBackSteps, jamForwardSteps, jamRpm10, jamSettleMs;

@@ -474,7 +474,8 @@ const HDR_A = { 0: 'IR1 header (J5)', 2: 'IR2 header (J6)', 3: 'IR3 header (J7)'
 // [title, [[setting, label, hint, choices]]]. choices 'sku' lists the screws.
 const CFG = [
   ['Dropper A (motor M1)', [['drumRpm10', 'Speed', 'In tenths of a turn per minute: 100 is 10 rpm'], ['drumDir', 'Direction', '', DIR], ['drumSteps', 'Steps per turn', '4096 for a 28BYJ-48'],
-    ['grooves', 'Screws released in one turn', 'Used only when magazine A runs without a sensor']]],
+    ['grooves', 'Screws released in one turn', 'Used only when magazine A runs without a sensor'],
+    ['lastTurn', 'Extra steps after the last screw', 'Both droppers, without a sensor: how far the dropper keeps turning so the last screw drops. 683 is one pocket of six']]],
   ['Dropper B (motor M2)', [['stripRpm10', 'Speed', 'In tenths of a turn per minute'], ['stripDir', 'Direction', '', DIR], ['stripSteps', 'Steps per turn'],
     ['teeth', 'Screws released in one turn', 'Used only when magazine B runs without a sensor']]],
   ['Belt (motor M3)', [['beltRpm10', 'Speed', 'In tenths of a turn per minute'], ['beltDir', 'Direction', '', DIR], ['beltSteps', 'Steps per turn'],

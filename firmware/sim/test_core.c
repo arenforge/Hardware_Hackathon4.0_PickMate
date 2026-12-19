@@ -144,6 +144,10 @@ static void portal_setup(void) {
     fresh(); CHECK(pm_config_set("{\"sensorA\":4}") == NULL); CHECK(pm_sensor_of(0) == -1);
     CHECK(pm_order_add("M4x10", 6, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL);
     advance(3000); CHECK(status().state == PM_RUNNING); CHECK(status().ir1 >= 1 && status().ir1 <= 4);   // about one a second at 6 a turn, 10 rpm
+    for (int i = 0; i < 4000 && status().state != PM_FLUSHING; i++) advance(5);
+    CHECK(status().state == PM_FLUSHING); CHECK(status().ir1 == 6);
+    CHECK(SIM_HAL.stepper_busy(PM_AXIS_DRUM));                           // it finishes one more pocket so the last screw drops
+    advance(2000); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM));           // and then stops by itself
     advance(45000); CHECK(pm_hist_count() == 1); CHECK(status().state == PM_IDLE);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 6); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
     CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM)); CHECK(pm_sku_find("M4x10")->stock == 94);
