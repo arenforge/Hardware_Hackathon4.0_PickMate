@@ -130,7 +130,15 @@ static void portal_setup(void) {
     fresh(); static pm_persist_t older; pm_export(&older);
     older.cfg.cfgRev = 0; older.cfg.transportAMs = 10000; older.cfg.transportBMs = 7000;
     pm_init(&SIM_HAL, &older, true);
-    CHECK(pm_config()->transportAMs == 20000); CHECK(pm_config()->transportBMs == 7000); CHECK(pm_config()->cfgRev == 1);
+    CHECK(pm_config()->transportAMs == 20000); CHECK(pm_config()->transportBMs == 7000); CHECK(pm_config()->cfgRev == 2);
+    // ... and is switched once to counting by the turns of the droppers, so an order runs with no sensor at all
+    CHECK(pm_sensor_of(0) == -1); CHECK(pm_sensor_of(1) == -1);
+    SIM.quick = true; SIM.flip = true;                                  // whatever the sensors do is ignored
+    CHECK(pm_order_add("M4x25", 4, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
+    CHECK(pm_hist_count() == 1); CHECK(status().state == PM_IDLE);
+    if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 4); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+    static pm_persist_t again; pm_export(&again); again.cfg.sensorA = 1;   // the owner switches a sensor back on
+    pm_init(&SIM_HAL, &again, true); CHECK(pm_sensor_of(0) == PM_IR_1);    // and it stays on: the switch happens once
 
     // a magazine set to run without a sensor counts by the turns of its dropper and stops on the number asked for
     fresh(); CHECK(pm_config_set("{\"sensorA\":4}") == NULL); CHECK(pm_sensor_of(0) == -1);

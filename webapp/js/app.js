@@ -296,7 +296,7 @@ function renderLive(s, prev) {
   else if (m.state === 'flushing') phase = 'All ' + m.target + ' counted. The belt is carrying the last ones to the box: ' + tailSecs(m) + ' s.';
   else if (m.recovery) phase = 'No screw for a moment. Backing up to free it: try ' + m.attempt + ' of 3.';
   else if (slow) phase = 'Waiting for the next screw from magazine ' + L + '.' + (m.attempt ? ' Tried to free it ' + m.attempt + ' of 3 times.' : '');
-  else phase = 'Magazine ' + L + ' is dropping screws one at a time. ' + (blind(m.dropper) ? 'No sensor on this magazine: counting by the turns of the dropper.' : 'Each one is counted as it leaves.');
+  else phase = 'Magazine ' + L + ' is dropping screws one at a time. Each one is counted.';
   text($('#live-phase'), phase);
 
   const B = (label, a, cls) => '<button class="btn ' + (cls || '') + '" type="button" data-act="' + a + '">' + label + '</button>';
@@ -318,7 +318,7 @@ function renderDone(s) {
     : res === 'aborted' ? 'Stopped at ' + b.qty + ' of ' + ordered
     : res === 'short' ? 'Only ' + b.qty + ' of ' + ordered + ' came out'
     : res === 'over' ? b.qty + ' counted, ' + ordered + ' ordered' : 'The count is uncertain');
-  text($('#done-sub'), good ? (blind(L === 'B' ? 1 : 0) ? 'Counted by the turns of the dropper, with no sensor' : 'Counted one at a time as they left the magazine') + (h ? ', in ' + dur(h.seconds) : '') + '.'
+  text($('#done-sub'), good ? 'Counted one at a time' + (h ? ', in ' + dur(h.seconds) : '') + '.'
     : res === 'aborted' ? 'Clear the belt before the next order.'
     : 'Count the box by hand, then clear the belt before the next order.');
   $('#done-mark').className = 'done-mark' + (good ? '' : ' is-warn');
@@ -519,8 +519,8 @@ function renderMachine(s) {
   });
   $('#lamp-a').classList.toggle('on', !!eyes(s.m)[0]); $('#lamp-b').classList.toggle('on', !!eyes(s.m)[1]);
   const seen = s.m.pulses || [0, 0];
-  text($('#lamp-a span'), (eyes(s.m)[0] ? 'Its sensor sees something' : 'Its sensor is clear') + ' · ' + seen[0] + ' seen since power-up');
-  text($('#lamp-b span'), (eyes(s.m)[1] ? 'Its sensor sees something' : 'Its sensor is clear') + ' · ' + seen[1] + ' seen since power-up');
+  text($('#lamp-a span'), blind(0) ? 'Counts by the turns of the dropper' : (eyes(s.m)[0] ? 'Its sensor sees something' : 'Its sensor is clear') + ' · ' + seen[0] + ' seen since power-up');
+  text($('#lamp-b span'), blind(1) ? 'Counts by the turns of the dropper' : (eyes(s.m)[1] ? 'Its sensor sees something' : 'Its sensor is clear') + ' · ' + seen[1] + ' seen since power-up');
   html($('#log'), LOG.slice().reverse().map(e =>
     '<li class="l' + e.l + '"><time>' + new Date(e.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + '</time><span>' + esc(e.x) + '</span></li>').join('') ||
     '<li><span>Nothing yet.</span></li>');

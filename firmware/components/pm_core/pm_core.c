@@ -24,7 +24,7 @@ const pm_cfgkey_t PM_CFG_KEYS[] = {
     K(bayCount, 1, PM_BAYS, 1),
     K(bay0, 0, 180, 20),             K(bay1, 0, 180, 65),            K(bay2, 0, 180, 110),   K(bay3, 0, 180, 155),
     K(servoMinUs, 300, 1200, 500),   K(servoMaxUs, 1800, 2700, 2400),
-    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(cfgRev, 0, 9, 1),
+    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(cfgRev, 0, 9, 2),
     K(beltSteps, 200, 100000, 4096), K(beltRpm10, 10, 300, 120), K(beltDir, -1, 1, 1),
     K(transportAMs, 100, 120000, 20000), K(transportBMs, 100, 120000, 20000),
     K(noFlowMs, 1000, 120000, 2500), K(quietMs, 100, 5000, 600),
@@ -679,6 +679,10 @@ void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
             if (PM.cfg.transportAMs == 10000) PM.cfg.transportAMs = 20000;
             if (PM.cfg.transportBMs == 10000) PM.cfg.transportBMs = 20000;
             PM.cfg.cfgRev = 1; PM.dirty = true;
+        }
+        if (PM.cfg.cfgRev < 2) {            // once: both magazines count by the turns of their droppers
+            PM.cfg.sensorA = PM.cfg.sensorB = 4;
+            PM.cfg.cfgRev = 2; PM.dirty = true;
         }
         if (!sku_find(PM.loaded)) PM.loaded[0] = 0;
     } else {
