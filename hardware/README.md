@@ -4,7 +4,7 @@
 
 ![PickMate v6 CAD render](cad/pickmate-v6-render.png)
 
-A 200 mm flat belt made of taped cardboard runs on 3D-printed rollers between two MDF side plates.
+A 200 mm flat belt made of taped cardboard runs on 3D-printed rollers between two laser-cut side plates.
 Two slim droppers, A and B, each driven by a 28BYJ-48 stepper (M1, M2), release screws onto the
 belt. An FC-51 IR sensor at each dropper exit counts every screw that leaves. The belt (stepper M3)
 carries the screws to a sorting box turned by a servo. Everything runs from one carrier PCB with
@@ -96,7 +96,7 @@ As a spreadsheet: [`pcb/PickMate_PCB_BOM.csv`](pcb/PickMate_PCB_BOM.csv).
 | 1 | Servo for the sorting box |
 | 2-3 | FC-51 IR obstacle sensor (one per dropper exit; J7 takes a third) |
 | 1 | 5 V 2 A USB-C power adapter |
-| - | MDF side plates, 3D-printed droppers, rollers and sorting box, cardboard and tape for the belt |
+| - | Laser-cut side plates, 3D-printed droppers, rollers and sorting box, cardboard and tape for the belt |
 
 ### Files
 

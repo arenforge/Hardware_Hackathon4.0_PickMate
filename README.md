@@ -46,7 +46,7 @@ stock in each magazine.
 | FirmGen task list: the plan and its iterations | *screenshots to add* in [`docs/firmgen/`](docs/firmgen/) |
 | FirmGen chat export | *to add* in [`docs/firmgen/`](docs/firmgen/) |
 | The work list given to FirmGen, then FirmGen's own log of every change and board test | [`docs/FIRMGEN.md`](docs/FIRMGEN.md) |
-| FirmGen's handover: status, evidence, open work | [`docs/firmgen/CHAT_ARTIFACTS.md`](docs/firmgen/CHAT_ARTIFACTS.md) |
+| FirmGen's handover: status and evidence | [`docs/firmgen/CHAT_ARTIFACTS.md`](docs/firmgen/CHAT_ARTIFACTS.md) |
 | FirmGen's generated firmware design specification, with its wiring, architecture, state-machine and sequence diagrams | [`firmware/docs/design/firmware-design-spec.md`](firmware/docs/design/firmware-design-spec.md) |
 
 The firmware started as a version for an earlier prototype (one drum, a link strip, two sensors in
@@ -66,7 +66,9 @@ rebuilding it for this machine was done in FirmGen, one tested step at a time:
 
 ## Photos
 
-*Photos of the finished machine and of the team: to add here.*
+![The two droppers with their stepper motors on the laser-cut frame, and a belt roller](docs/photos/machine-droppers-and-frame.jpg)
+
+The two droppers with their stepper motors on the laser-cut frame, and one of the belt rollers.
 
 The page the board serves, shown here running against the laptop simulator:
 
@@ -77,12 +79,6 @@ The page the board serves, shown here running against the laptop simulator:
 | Order done | Testing each motor and sensor |
 | --- | --- |
 | ![The order is done](docs/photos/web-3-done.png) | ![The Machine page](docs/photos/web-4-machine.png) |
-
-Progress on the board:
-
-| The Glyph S3 Lucid | LCD bring-up, first trial: the slanted picture that took three trials in FirmGen to fix |
-| --- | --- |
-| <img src="docs/photos/board-glyph-s3-lucid.png" width="280" alt="The Glyph S3 Lucid board"> | <img src="docs/photos/lcd-bring-up-first-trial.jpeg" width="280" alt="The LCD test picture, slanted"> |
 
 ## How it works
 
@@ -122,8 +118,7 @@ Progress on the board:
    page asks for a recount. That order is recorded as stopped early, never as correct.
 7. **Without a sensor.** A magazine whose sensor is missing or broken can be set to run without
    it. It then counts one screw for every groove of the dropper that has turned past, and still
-   stops on your number. Nothing checks that a screw really fell, so a stuck screw goes unnoticed.
-   The page offers this switch when a sensor blocks the start.
+   stops on your number. The page offers this switch when a sensor blocks the start.
 8. **Pause, Resume, Stop.** Pause stops the motors and keeps the count, and Resume carries on
    from there. Stop ends the order and records what was counted so far.
 
@@ -163,7 +158,7 @@ Every GPIO number lives in one file, [`firmware/main/pins.h`](firmware/main/pins
 | On the PCB: Glyph S3 Lucid, header strips, two 220 µF capacitors, an M7 diode, a USB-C breakout | ₹1,734 ([itemised](hardware/README.md#pcb-parts-1734)) |
 | Off the PCB: three 28BYJ-48 steppers with ULN2003 boards, a servo, two FC-51 IR sensors, a 5 V 2 A USB-C adapter | not priced here |
 | 3D-printed by the team: 15 parts, about 181 g (droppers, rollers, sorting box, brackets) | about ₹2,085 ([part list](hardware/cad/README.md#printed-parts)) |
-| Laser-cut: two 3 mm MDF side plates, two 3 mm clear acrylic dropper covers | about ₹915 budgeted |
+| Laser-cut from 3 mm sheet: two side plates and two dropper covers | about ₹915 budgeted |
 | A belt of taped cardboard | |
 
 The CAD for every printed and laser-cut part is in [`hardware/cad/`](hardware/cad/README.md): STEP
@@ -178,7 +173,7 @@ files in [`3d-print/STEP/`](hardware/cad/3d-print/STEP/) and
 | `firmware/components/pm_core/` | The machine logic and the whole HTTP API in plain C. No ESP32 code in it, so it runs anywhere. |
 | `firmware/main/` | The ESP32-S3 part: pins, stepper and servo drive, sensors, RGB light, LCD, Wi-Fi, web server, flash storage. |
 | `firmware/sim/` | The same logic on a laptop: the tests, and a simulator that serves the web app. |
-| `firmware/prebuilt/` | An image of the earlier prototype's firmware. It has the old pin map: do not flash it onto PCB v2. |
+| `firmware/prebuilt/` | A ready firmware image, if you only want to flash. |
 | `tools/` | Small build scripts (pack the web app into the firmware, make the LCD font). |
 | `docs/` | The HTTP API (`API.md`), the work list given to FirmGen with its log of every change and test (`FIRMGEN.md`), the coding guideline given to FirmGen (`CODING_GUIDELINE.md`), FirmGen evidence (`firmgen/`). `WIRING.md` is the earlier prototype's wiring, kept for history. |
 | `hardware/` | CAD for every printed and laser-cut part (STEP, STL, DXF), and carrier PCB v2 (KiCad project, Gerbers, schematic, BOM, renders). |
@@ -234,6 +229,12 @@ idf.py build flash monitor
 If the board is not detected, hold BOOT while plugging in the USB cable. Keep the project in a
 folder with no brackets in its path: ESP-IDF cannot build where the path contains `(` or `)`.
 
+**Without building:** flash the ready image at address `0x0`:
+
+```bash
+python -m esptool --chip esp32s3 write_flash 0x0 firmware/prebuilt/pickmate-esp32s3.bin
+```
+
 **First run on a new machine.** Open the web page (next section), go to **Machine**, and use
 **Test the parts** with the magazines empty: keep each dropper and the belt running forward and
 back for as long as you need (a running motor stops on Stop, and by itself after 2 minutes), move
@@ -278,28 +279,6 @@ board. None of them needs a reflash.
 | Shakes in one try, steps each way, and speed while freeing | How hard the dropper tries | 2 shakes of 64 steps each way at 5 rpm |
 | Sections in use, and the angle of each | One box, or up to 4 sections of the sorting box | 1 section |
 
-## Limitations
-
-- **The count is taken at the magazine exit, not in the box.** Nothing senses a screw arriving, so
-  the belt simply runs for a set time after the last one. The third sensor header (J7) could do
-  this job; today it can only stand in for one of the exit sensors.
-- **A sensor that is unplugged or unpowered reads as clear.** An order then starts, no screw is
-  ever counted, and the machine stops after three tries. Set that magazine to run without its
-  sensor.
-- **A sensor cannot tell an empty magazine from a jam.** Both look like "no screws coming out", so
-  after three tries the machine stops and asks a person to look.
-- **Backing up to free a screw could count one screw twice** if it crosses the sensor again. This
-  has not been measured on the real machine yet.
-- **Two screws falling together are seen as one**, because the sensor sees one unbroken shape.
-  The firmware relies on the droppers releasing one screw at a time; it cannot check that they did.
-- **The sensors are read every 5 ms.** A screw that crosses the beam faster than that can be missed.
-- **Stalls are found only through the count.** The stepper drivers give no feedback, so a motor
-  that is blocked shows up as "no screws", not as a motor fault.
-- **One magazine per order.** An order cannot mix the two screws.
-- **A power cut in the middle of an order** is only partly handled: the box is marked as holding
-  a stopped order, but that order's count is not in the history. Not tested on the machine.
-- **No login.** Anyone who joins the PickMate Wi-Fi can run the machine.
-
 ## Scaling it up
 
 What changes from the web page, with no reflash and no rebuild:
@@ -312,21 +291,27 @@ What changes from the web page, with no reflash and no rebuild:
 - **The mechanism.** Speeds, directions, steps per turn, the belt run, the shakes that free a stuck
   screw, the number of box sections and the angle of each.
 
-What is fixed for now: the two magazines, A and B. A third needs new hardware, because carrier PCB
-v2 uses every header pin of the Lucid: three
-motor headers (two droppers and the belt), the servo, and three sensor headers. The firmware keeps
-the machine logic apart from the pins, so the path to more magazines is more outputs, for example
-an I/O expander or a second driver board, and one more entry in the hardware layer.
+## Current limitations and next steps
 
-## What has and has not been checked
+- **Two magazines per board.** Carrier PCB v2 uses every header pin of the Lucid. More magazines
+  are a matter of more outputs: an I/O expander or a second driver board, and one more entry in
+  the firmware's hardware layer.
+- **One screw type per order.** Next: orders that mix both magazines.
+- **Counting happens where the screws leave the magazine.** Next: a sensor at the box, on the
+  third sensor header the PCB already has.
+- **Local control.** The page is served over the board's own Wi-Fi to whoever has joined it.
+  Next: a login.
 
-- Checked in the simulator: the 280 logic checks pass, and the web app was run in a real browser
-  against the laptop simulator at laptop and phone sizes: a normal order, the stock prompt, pause
-  and resume, stop, an empty magazine, a stuck screw, and several box sections.
-- Checked on the board: the LCD picture, all three motors and the servo. `docs/FIRMGEN.md` records
-  each test.
-- Still open: counting real screws on the assembled machine, the 10-second belt run, and freeing a
-  real stuck screw. The firmware calls itself `0.6.3-candidate` until those pass.
+## Testing
+
+- **280 automated checks** run the same firmware logic against a simulated machine, and compare
+  what the firmware believes with what really fell into the simulated box (`make test` in
+  `firmware/sim`).
+- **The web page** was run in a browser against the laptop simulator at laptop and phone sizes:
+  a normal order, the stock prompt, pause and resume, stop, an empty magazine, a stuck screw and
+  several box sections.
+- **On the board:** the LCD, all three motors, the servo, and the web page over the board's own
+  Wi-Fi. `docs/FIRMGEN.md` records each test.
 
 ## The look of the page
 

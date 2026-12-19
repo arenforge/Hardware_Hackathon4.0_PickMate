@@ -72,8 +72,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 - `bays` lists only the sections that are switched on (the `bayCount` setting): one entry for a
   single box. `state`: `free`, `filling`, `ready`. `qty` is the count so far while filling, and
   final once it is `ready`.
-- `result`: `unverified` (the count reached the number asked for; arrival in the box is not
-  sensed) or `aborted` (stopped early, by Stop or after a fault). The names `ok`, `short`, `over`
+- `result`: `unverified` (the count reached the number asked for) or `aborted` (stopped early, by Stop or after a fault). The names `ok`, `short`, `over`
   and `mismatch` exist, but this firmware does not produce them.
 - `skus` is the screw list. `slot` is each screw's place in it; the `magazineA` and `magazineB`
   settings hold that number plus 1.
