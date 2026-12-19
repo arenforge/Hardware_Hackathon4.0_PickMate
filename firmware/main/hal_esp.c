@@ -101,14 +101,11 @@ static volatile int ir_active[3];       // per sensor header: 0 when the module 
 
 static void ir_isr(void *arg) {
     ir_t *s = arg;
-    bool active = gpio_get_level(s->pin) == ir_active[s - IR];
+    // Every change of the output is counted, either way. The core turns two changes (there and back) into one screw,
+    // so a screw that crosses the beam faster than the 5 ms machine tick is still caught.
     portENTER_CRITICAL_ISR(&lock);
-    if (!active) s->armed = true;
-    else if (s->armed) {
-        s->armed = false;
-        s->count++;
-        s->total++;
-    }
+    s->count++;
+    s->total++;
     portEXIT_CRITICAL_ISR(&lock);
 }
 static void ir_setup(ir_t *s) {

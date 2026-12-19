@@ -304,6 +304,7 @@ function renderLive(s, prev) {
   if (m.state === 'fault') c = B('Stop this order', 'abort', 'btn-danger btn-go');
   else if (m.state === 'paused') c = B('Resume', 'resume', 'btn-primary') + B('Stop', 'abort', 'btn-danger');
   else if (m.state === 'running') c = B('Pause', 'pause') + B('Stop', 'abort', 'btn-danger');
+  else if (m.state === 'flushing') c = B('Screws are in the box: stop the belt', 'done', 'btn-primary') + B('Stop', 'abort', 'btn-danger');
   else c = B('Stop', 'abort', 'btn-danger');
   html($('#live-controls'), c);
 }
@@ -517,8 +518,9 @@ function renderMachine(s) {
     text(b, on ? 'Stop' : +b.dataset.dir < 0 ? '\u25C0 Run back' : 'Run forward \u25B6');
   });
   $('#lamp-a').classList.toggle('on', !!eyes(s.m)[0]); $('#lamp-b').classList.toggle('on', !!eyes(s.m)[1]);
-  text($('#lamp-a span'), eyes(s.m)[0] ? 'Its sensor sees something' : 'Its sensor is clear');
-  text($('#lamp-b span'), eyes(s.m)[1] ? 'Its sensor sees something' : 'Its sensor is clear');
+  const seen = s.m.pulses || [0, 0];
+  text($('#lamp-a span'), (eyes(s.m)[0] ? 'Its sensor sees something' : 'Its sensor is clear') + ' · ' + seen[0] + ' seen since power-up');
+  text($('#lamp-b span'), (eyes(s.m)[1] ? 'Its sensor sees something' : 'Its sensor is clear') + ' · ' + seen[1] + ' seen since power-up');
   html($('#log'), LOG.slice().reverse().map(e =>
     '<li class="l' + e.l + '"><time>' + new Date(e.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + '</time><span>' + esc(e.x) + '</span></li>').join('') ||
     '<li><span>Nothing yet.</span></li>');

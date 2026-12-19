@@ -27,6 +27,8 @@ typedef struct {
     int32_t turn_steps;                 // without a sensor: dropper half-steps already turned into counted screws
     bool rest[2], rest_known[2];        // each magazine sensor's resting reading, learned while idle
     bool rest_seen[2]; uint32_t rest_since[2];
+    uint32_t flips[2], pulse_at[2];     // output changes not yet turned into a count, and when the last screw was counted
+    uint32_t pulses[2];                 // screws each magazine's sensor has seen since power-up, order or not
     int32_t recovery_from;              // the count when this try began: a higher count means the screw came free
     int8_t  run_dir[PM_AXIS_COUNT];     // bench test: 1 or -1 while a motor is kept turning, 0 otherwise
     uint32_t run_at[PM_AXIS_COUNT];     // when that started, so a forgotten test stops by itself

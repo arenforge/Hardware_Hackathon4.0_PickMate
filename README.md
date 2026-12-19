@@ -59,7 +59,7 @@ rebuilding it for this machine was done in FirmGen, one tested step at a time:
 - **A motor test page and a live status screen** to check each motor, the servo and both sensors
   on the bench before any order could run.
 - **The order logic for this machine:** an explicit Start, counting at the exit sensor of the
-  magazine in use, the belt running alongside and for 10 seconds after the last screw.
+  magazine in use, the belt running alongside and on after the last screw.
 - **Freeing a stuck screw** by backing the dropper up and going forward again, with a limit.
 - **Saved data carried over** when the settings grew, and the simulator and its tests rebuilt
   for two droppers and a belt.
@@ -103,11 +103,13 @@ The page the board serves, shown here running against the laptop simulator:
    start together.
 3. **Every screw is counted as it leaves.** Only the sensor of the magazine in use counts. A
    screw that stays in front of the sensor counts once: the sensor has to be clear again before
-   the next one can count. Each count also takes one off that magazine's stock. The firmware
+   the next one can count. A screw that falls past faster than the firmware looks is caught by
+   interrupt. Each count also takes one off that magazine's stock. The firmware
    learns what each sensor reads when nothing is there, while the machine is idle, so it does
    not matter which way round a sensor module switches.
 4. **The dropper stops the moment the count reaches your number.** The belt keeps running for
-   10 seconds (a setting) to carry the last screws to the box. Then every motor switches off and
+   20 seconds (a setting) to carry the last screws to the box, or until you press the button
+   that says the screws are in. Then every motor switches off and
    the order is saved.
 5. **A stuck screw.** If no screw is counted for 2.5 seconds, the dropper shakes: a little back,
    a little forward, twice by default (a setting), and the count is kept. A screw coming out
@@ -198,7 +200,7 @@ fell into a pretend box, and why a different motor or sensor means changing one 
    make screws stick or make a sensor miss them, and speed time up. Stock, settings and orders are
    kept between runs in `firmware/sim/pickmate.dat`; delete that file to start fresh.
 
-2. **Run the tests.** 280 checks, each comparing what the firmware believes with what really fell
+2. **Run the tests.** 308 checks, each comparing what the firmware believes with what really fell
    into the pretend box:
 
    ```bash
@@ -274,7 +276,7 @@ board. None of them needs a reflash.
 | Magazine A counts with, Magazine B counts with | Which of the three sensor headers each magazine counts with, so a spare sensor can take over. Or no sensor: the magazine then counts by the turns of its dropper | IR1 (J5), IR2 (J6) |
 | Screws released in one turn | How many screws a dropper lets go in one turn. Used only by a magazine running without a sensor | 6 |
 | Speed and direction of each dropper and of the belt | Match the mechanism | 10, 12 and 12 rpm, forward |
-| Keep the belt running after the last screw | Long enough for a screw to ride from the magazine to the box | 10 s |
+| Keep the belt running after the last screw | Long enough for a screw to ride from the magazine to the box. The page can also stop the belt early | 20 s |
 | Try to free a screw after no count for | How long without a screw before the dropper backs up | 2.5 s |
 | Shakes in one try, steps each way, and speed while freeing | How hard the dropper tries | 2 shakes of 64 steps each way at 5 rpm |
 | Sections in use, and the angle of each | One box, or up to 4 sections of the sorting box | 1 section |
@@ -304,7 +306,7 @@ What changes from the web page, with no reflash and no rebuild:
 
 ## Testing
 
-- **280 automated checks** run the same firmware logic against a simulated machine, and compare
+- **308 automated checks** run the same firmware logic against a simulated machine, and compare
   what the firmware believes with what really fell into the simulated box (`make test` in
   `firmware/sim`).
 - **The web page** was run in a browser against the laptop simulator at laptop and phone sizes:

@@ -9,6 +9,7 @@ typedef struct {
     int    magazine_b;      // screws physically in magazine B
     int    in_transit;      // pieces on the belt, independent of core counters
     bool   flip;            // every sensor reads the other way round, as with a wrongly set or a different module
+    bool   quick;           // screws cross the beam between two looks: only the count of output changes shows them
     double missRate;        // chance that a groove comes round empty
     double ir1Blind;        // chance that IR 1 fails to see a screw
     double ir2Blind;        // chance that IR 2 fails to see a screw

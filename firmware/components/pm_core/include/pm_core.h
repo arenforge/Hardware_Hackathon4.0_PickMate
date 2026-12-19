@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define PM_FW_VERSION   "0.6.3-candidate"
+#define PM_FW_VERSION   "0.6.4-candidate"
 #define PM_BAYS         4
 #define PM_MAX_SKUS     8
 #define PM_MAX_QUEUE    8
@@ -34,7 +34,7 @@ typedef struct {
     void     (*stepper_move)(int axis, int32_t steps, uint32_t step_us); // start a move and return at once
     bool     (*stepper_busy)(int axis);
     void     (*servo_write)(int deg);
-    uint32_t (*ir_take)(int ch);        // screws seen since the last call, then reset to 0
+    uint32_t (*ir_take)(int ch);        // changes of the sensor output (either way) since the last call, then reset to 0
     bool     (*ir_level)(int ch);       // is something in front of the sensor right now
     void     (*buzzer)(bool on);
     void     (*led)(bool on);
@@ -68,7 +68,7 @@ typedef struct {
     int32_t servoMaxUs;   // pulse width at 180 degrees
     int32_t buzzer;       // 0: silent
     int32_t autostart;    // 1: a new order starts by itself when the machine is free
-    int32_t hold;         // legacy byte range; idle coils are always released
+    int32_t cfgRev;       // which one-time setting changes this saved data has had (the first prototype kept "hold" here)
     int32_t beltSteps, beltRpm10, beltDir;
     int32_t transportAMs, transportBMs;
     int32_t noFlowMs, quietMs;

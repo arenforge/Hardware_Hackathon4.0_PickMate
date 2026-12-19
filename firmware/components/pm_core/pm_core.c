@@ -24,9 +24,9 @@ const pm_cfgkey_t PM_CFG_KEYS[] = {
     K(bayCount, 1, PM_BAYS, 1),
     K(bay0, 0, 180, 20),             K(bay1, 0, 180, 65),            K(bay2, 0, 180, 110),   K(bay3, 0, 180, 155),
     K(servoMinUs, 300, 1200, 500),   K(servoMaxUs, 1800, 2700, 2400),
-    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(hold, 0, 0, 0),
+    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(cfgRev, 0, 9, 1),
     K(beltSteps, 200, 100000, 4096), K(beltRpm10, 10, 300, 120), K(beltDir, -1, 1, 1),
-    K(transportAMs, 100, 120000, 10000), K(transportBMs, 100, 120000, 10000),
+    K(transportAMs, 100, 120000, 20000), K(transportBMs, 100, 120000, 20000),
     K(noFlowMs, 1000, 120000, 2500), K(quietMs, 100, 5000, 600),
     K(jamBackSteps, 1, 512, 64), K(jamForwardSteps, 1, 512, 64),
     K(jamRpm10, 10, 100, 50), K(jamSettleMs, 10, 2000, 100),
@@ -64,13 +64,14 @@ static bool eye_raw(int dropper) { int ch = pm_sensor_of(dropper); return ch >= 
 // "sees something" means "reads differently from rest". Until that is known, the configured level is trusted.
 // A magazine without a sensor never sees anything.
 #define REST_MS 1500u
+#define PULSE_GAP_MS 40u
 bool pm_eye(int dropper) {
     if (pm_sensor_of(dropper) < 0) return false;
     bool raw = eye_raw(dropper);
     return PM.rest_known[dropper] ? raw != PM.rest[dropper] : raw;
 }
 static bool eye(int dropper) { return pm_eye(dropper); }
-static void eye_take(int dropper) { int ch = pm_sensor_of(dropper); if (ch >= 0) PM.hal->ir_take(ch); }
+static uint32_t eye_take(int dropper) { int ch = pm_sensor_of(dropper); return ch >= 0 ? PM.hal->ir_take(ch) : 0; }
 
 static const char *config_check(const pm_config_t *c) {
     for (int i = 0; i < PM_CFG_NKEYS; i++) {
@@ -298,6 +299,7 @@ static void try_start_next(void) {
 void pm_tick(void) {
     uint32_t now = PM.hal->millis();
     uint32_t edges[2] = { 0, 0 };
+    bool held[2] = { false, false };      // the sensor was seen blocked for a moment, not just a passing pulse
     // Learn each sensor's resting reading: whatever it shows for a while with no order running is "clear".
     // So a sensor set the wrong way round, an empty header or an unpowered module never looks like a screw sitting there.
     for (int channel = 0; channel < 2; channel++) {
@@ -315,11 +317,18 @@ void pm_tick(void) {
             PM.sensor_raw[channel] = raw; PM.sensor_since[channel] = now;
         }
         uint32_t stable = now - PM.sensor_since[channel];
+        bool spaced = now - PM.pulse_at[channel] >= PULSE_GAP_MS;      // one screw can make the output flicker: count it once
         if (!raw && stable >= (uint32_t)PM.cfg.sensorClearMs) PM.sensor_armed[channel] = true;
         if (raw && PM.sensor_armed[channel] && stable >= (uint32_t)PM.cfg.sensorActiveMs) {
-            PM.sensor_armed[channel] = false; edges[channel] = 1;
+            PM.sensor_armed[channel] = false;
+            if (spaced) { edges[channel] = 1; held[channel] = true; }
         }
-        eye_take(channel); // discard unqualified raw diagnostics
+        // A falling screw can cross the beam between two looks. The hardware layer counts every change of the
+        // sensor output by interrupt, so a pulse that came and went unseen still counts, once.
+        PM.flips[channel] += eye_take(channel);
+        if (!edges[channel] && !raw && PM.flips[channel] >= 2 && spaced) edges[channel] = 1;
+        if (edges[channel]) { PM.pulse_at[channel] = now; PM.flips[channel] = 0; PM.pulses[channel]++; }
+        else if (!spaced || (!raw && stable >= 100)) PM.flips[channel] = 0;   // flicker after a count, or a stray half pulse
     }
     if (PM.active && PM.state == PM_RUNNING && pm_sensor_of(PM.dropper) < 0) {
         // No sensor on this magazine: one screw for every groove of the dropper that has gone past.
@@ -339,7 +348,7 @@ void pm_tick(void) {
             PM.flow_at = now; PM.quiet_at = now; PM.dirty = true;
             if (!PM.recovery_phase) PM.recovery_attempt = 0;     // screws are flowing again: the next stall starts from try 1
         }
-        if (edges[1 - PM.dropper] || PM.ir1 > PM.job.qty ||
+        if (held[1 - PM.dropper] || PM.ir1 > PM.job.qty ||
             (selected && (PM.state == PM_PAUSED || PM.state == PM_MOVING))) {
             stop_motors(); PM.stray++;
             raise_fault(PM_FAULT_MOTOR, "Unexpected exit count: inspect belt and recount box");
@@ -470,6 +479,10 @@ const char *pm_control(const char *action) {
             pm_event(1, "Stopped: inspect and clear belt before next order");
         }
         return NULL;
+    }
+    if (strcmp(action, "done") == 0) {          // the screws have arrived: end the belt run now
+        if (!PM.active || PM.state != PM_FLUSHING) return "The belt is not carrying the last screws right now";
+        stop_motors(); finish_order(); return NULL;
     }
     if (strcmp(action, "pause") == 0) {
         if (!PM.active || PM.state == PM_FAULT || PM.state == PM_PAUSED) return "Nothing to pause";
@@ -660,6 +673,11 @@ void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
         }
         rename_sku("M4x16", "M4 x 16 mm", "M4x10", "M4 x 10 mm");
         rename_sku("M4x12", "M4 x 12 mm", "M4x25", "M4 x 25 mm");
+        if (PM.cfg.cfgRev < 1) {            // once: the belt run after an order grew from 10 to 20 seconds
+            if (PM.cfg.transportAMs == 10000) PM.cfg.transportAMs = 20000;
+            if (PM.cfg.transportBMs == 10000) PM.cfg.transportBMs = 20000;
+            PM.cfg.cfgRev = 1; PM.dirty = true;
+        }
         if (!sku_find(PM.loaded)) PM.loaded[0] = 0;
     } else {
         pm_config_defaults(&PM.cfg);

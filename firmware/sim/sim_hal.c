@@ -23,7 +23,10 @@ static double rnd(void) {                          // small repeatable generator
     return (double)(V.seed >> 8) / 16777216.0;
 }
 
-static void pulse(int ch) { V.ir[ch]++; V.lvl[ch] = true; V.lvlUntil[ch] = V.us + 120000; }
+static void pulse(int ch) {                        // the output changes twice: there and back
+    V.ir[ch] += 2;
+    if (!SIM.quick) { V.lvl[ch] = true; V.lvlUntil[ch] = V.us + 120000; }
+}
 
 static void land_in_bay(void) {
     for (int i = 0; i < PM_BAYS; i++)

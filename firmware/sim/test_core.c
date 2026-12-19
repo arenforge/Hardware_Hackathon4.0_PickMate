@@ -87,7 +87,7 @@ static void portal_setup(void) {
     // a magazine counts with whichever sensor header the settings name
     fresh(); CHECK(pm_config_set("{\"sensorA\":3}") == NULL);
     CHECK(pm_sensor_of(0) == PM_IR_DROP); CHECK(pm_sensor_of(1) == PM_IR_2);
-    CHECK(pm_order_add("M4x10", 3, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(30000);
+    CHECK(pm_order_add("M4x10", 3, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
     CHECK(pm_hist_count() == 1);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 3); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
     CHECK(SIM.box[0] == 3);
@@ -100,21 +100,41 @@ static void portal_setup(void) {
     fresh(); SIM.flip = true; advance(2500);
     CHECK(!pm_eye(0)); CHECK(!pm_eye(1));
     CHECK(pm_order_add("M4x10", 5, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(400);
-    CHECK(status().active); advance(30000);
+    CHECK(status().active); advance(45000);
     CHECK(pm_hist_count() == 1); CHECK(SIM.box[0] == 5);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 5); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+
+    // screws that cross the beam faster than the machine looks are still counted, each one once
+    fresh(); SIM.quick = true;
+    CHECK(pm_order_add("M4x25", 7, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
+    CHECK(pm_hist_count() == 1); CHECK(SIM.box[0] == 7);
+    if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 7); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+    // the belt runs 20 seconds after the last screw, and can be told the screws are in
+    fresh(); CHECK(pm_config()->transportAMs == 20000);
+    CHECK(pm_control("done") != NULL);                                  // nothing is running
+    CHECK(pm_order_add("M4x10", 2, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(4000);
+    CHECK(status().state == PM_FLUSHING); CHECK(SIM_HAL.stepper_busy(PM_AXIS_BELT));
+    advance(12000); CHECK(status().state == PM_FLUSHING);               // still carrying after 10 s
+    CHECK(pm_control("done") == NULL); CHECK(status().state == PM_IDLE); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_BELT));
+    CHECK(pm_hist_count() == 1);
+    if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 2); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+    // saved data from before gets the longer belt run once; a value the owner chose is left alone
+    fresh(); static pm_persist_t older; pm_export(&older);
+    older.cfg.cfgRev = 0; older.cfg.transportAMs = 10000; older.cfg.transportBMs = 7000;
+    pm_init(&SIM_HAL, &older, true);
+    CHECK(pm_config()->transportAMs == 20000); CHECK(pm_config()->transportBMs == 7000); CHECK(pm_config()->cfgRev == 1);
 
     // a magazine set to run without a sensor counts by the turns of its dropper and stops on the number asked for
     fresh(); CHECK(pm_config_set("{\"sensorA\":4}") == NULL); CHECK(pm_sensor_of(0) == -1);
     CHECK(pm_order_add("M4x10", 6, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL);
     advance(3000); CHECK(status().state == PM_RUNNING); CHECK(status().ir1 >= 1 && status().ir1 <= 4);   // about one a second at 6 a turn, 10 rpm
-    advance(30000); CHECK(pm_hist_count() == 1); CHECK(status().state == PM_IDLE);
+    advance(45000); CHECK(pm_hist_count() == 1); CHECK(status().state == PM_IDLE);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 6); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
     CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM)); CHECK(pm_sku_find("M4x10")->stock == 94);
     CHECK(pm_config_set("{\"sensorA\":4,\"sensorB\":4}") == NULL);  // both may run without one
     // with no screws and no sensor there is nothing to notice: it still stops on the number, never runs on
     fresh(); SIM.magazine_b = 0; CHECK(pm_config_set("{\"sensorB\":4,\"teeth\":8}") == NULL);
-    CHECK(pm_order_add("M4x25", 4, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(30000);
+    CHECK(pm_order_add("M4x25", 4, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
     CHECK(status().state == PM_IDLE); CHECK(pm_hist_count() == 1);
     if (pm_hist_at(0)) CHECK(pm_hist_at(0)->ir1 == 4);
 
@@ -122,7 +142,7 @@ static void portal_setup(void) {
     fresh(); CHECK(pm_sku_upsert("M5x12", "M5 x 12 mm", 30, true, 5, true) == NULL);
     CHECK(pm_order_add("M5x12", 2, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(500);
     CHECK(status().wait == PM_WAIT_CHANGEOVER);                         // no magazine holds it yet
-    CHECK(pm_config_set("{\"magazineB\":3}") == NULL); advance(30000);
+    CHECK(pm_config_set("{\"magazineB\":3}") == NULL); advance(45000);
     CHECK(pm_hist_count() == 1); CHECK(status().dropper == 1);
     if (pm_hist_at(0)) CHECK(pm_hist_at(0)->ir1 == 2);
     CHECK(pm_sku_find("M5x12")->stock == 28);
@@ -159,7 +179,7 @@ int main(void) {
     }
     fresh(); SIM.tray = 0;
     CHECK(pm_order_add("M4x10", 2, -1, "empty", NULL) == NULL);
-    CHECK(pm_control("start") == NULL); advance(30000);
+    CHECK(pm_control("start") == NULL); advance(45000);
     CHECK(status().state == PM_FAULT); CHECK(status().fault == PM_FAULT_EMPTY);
     CHECK(!SIM_HAL.stepper_busy(0)); CHECK(pm_control("resume") != NULL);
     CHECK(pm_control("abort") == NULL); CHECK(!status().active);
