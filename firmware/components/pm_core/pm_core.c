@@ -24,10 +24,10 @@ const pm_cfgkey_t PM_CFG_KEYS[] = {
     K(bayCount, 1, PM_BAYS, 1),
     K(bay0, 0, 180, 20),             K(bay1, 0, 180, 65),            K(bay2, 0, 180, 110),   K(bay3, 0, 180, 155),
     K(servoMinUs, 300, 1200, 500),   K(servoMaxUs, 1800, 2700, 2400),
-    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(cfgRev, 0, 9, 2),
+    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(cfgRev, 0, 9, 3),
     K(beltSteps, 200, 100000, 4096), K(beltRpm10, 10, 300, 120), K(beltDir, -1, 1, 1),
     K(transportAMs, 100, 120000, 20000), K(transportBMs, 100, 120000, 20000),
-    K(noFlowMs, 1000, 120000, 2500), K(lastTurn, 0, 4096, 683),
+    K(noFlowMs, 1000, 120000, 2500), K(lastTurn, 0, 40960, 2048),
     K(jamBackSteps, 1, 512, 64), K(jamForwardSteps, 1, 512, 64),
     K(jamRpm10, 10, 100, 50), K(jamSettleMs, 10, 2000, 100),
     K(sensorActiveMs, 1, 100, 2), K(sensorClearMs, 1, 200, 5),
@@ -340,6 +340,7 @@ void pm_tick(void) {
     }
     if (PM.active) {
         uint32_t selected = edges[PM.dropper];
+        if (PM.feeding && PM.state == PM_FLUSHING) selected = 0;    // turned by hand: outside the count
         if (selected > 999u) {
             stop_motors(); PM.stray++;
             raise_fault(PM_FAULT_MOTOR, "Exit event burst: count uncertain; abort and inspect");
@@ -376,7 +377,7 @@ void pm_tick(void) {
             } else
             PM.hal->stepper_move(PM.dropper, 0, 0);
             PM.transport_at = now; PM.phase = 1; PM.state = PM_FLUSHING;
-            PM.recovery_phase = 0;
+            PM.recovery_phase = 0; PM.feeding = 0;
             pm_event(0, "Target reached: dropper stopped, belt tail running");
         } else {
             int32_t steps = PM.dropper == 0 ? PM.cfg.drumSteps : PM.cfg.stripSteps;
@@ -421,6 +422,14 @@ void pm_tick(void) {
         break;
     case PM_FLUSHING: {
         uint32_t duration = (uint32_t)(PM.dropper == 0 ? PM.cfg.transportAMs : PM.cfg.transportBMs);
+        if (PM.feeding == 1) {              // the dropper is kept turning by hand; the belt runs with it
+            int32_t turn = PM.dropper == 0 ? PM.cfg.drumSteps : PM.cfg.stripSteps;
+            int32_t way = PM.dropper == 0 ? PM.cfg.drumDir : PM.cfg.stripDir;
+            int32_t rpm10 = PM.dropper == 0 ? PM.cfg.drumRpm10 : PM.cfg.stripRpm10;
+            PM.transport_at = now;
+            if (now - PM.feed_at >= 120000u) { PM.feeding = 2; PM.hal->stepper_move(PM.dropper, 0, 0); }
+            else if (!PM.hal->stepper_busy(PM.dropper)) PM.hal->stepper_move(PM.dropper, 512 * way, step_us(rpm10, turn));
+        }
         if (PM.phase == 0 && now - PM.quiet_at >= 600u) {
             PM.transport_at = now; PM.phase = 1;
         }
@@ -489,12 +498,26 @@ const char *pm_control(const char *action) {
         }
         return NULL;
     }
+    if (strcmp(action, "feed") == 0) {          // keep the dropper turning by hand, whatever the count says
+        if (!PM.active || PM.state != PM_FLUSHING) return "The dropper can be run by hand once it has stopped";
+        PM.feeding = 1; PM.feed_at = PM.hal->millis(); PM.phase = 1; return NULL;
+    }
+    if (strcmp(action, "hold") == 0) {          // stop the dropper now; the belt carries on
+        if (!PM.active || (PM.state != PM_FLUSHING && PM.state != PM_RUNNING)) return "The dropper is not turning";
+        PM.hal->stepper_move(PM.dropper, 0, 0);
+        if (PM.state == PM_RUNNING) {
+            PM.phase = 1; PM.state = PM_FLUSHING; PM.recovery_phase = 0;
+            pm_event(1, "Dropper stopped by hand: belt tail running");
+        }
+        PM.feeding = 2; PM.transport_at = PM.hal->millis(); return NULL;
+    }
     if (strcmp(action, "done") == 0) {          // the screws have arrived: end the belt run now
         if (!PM.active || PM.state != PM_FLUSHING) return "The belt is not carrying the last screws right now";
         stop_motors(); finish_order(); return NULL;
     }
     if (strcmp(action, "pause") == 0) {
         if (!PM.active || PM.state == PM_FAULT || PM.state == PM_PAUSED) return "Nothing to pause";
+        if (PM.feeding == 1) PM.feeding = 2;
         stop_motors(); PM.resumeTo = PM.state; PM.state = PM_PAUSED;
         pm_event(1, "Paused: inspect material before continuing"); return NULL;
     }
@@ -596,6 +619,14 @@ const char *pm_jog(const char *axis, int32_t n) {
     }
     for (int motor = 0; motor < PM_AXIS_COUNT; motor++)
         if (PM.hal->stepper_busy(motor)) return "A motor is still moving";
+    // m1turn, m2turn, m3turn: exactly one rotation by the "steps per turn" setting, to check that setting
+    if (strlen(axis) == 6 && axis[0] == 'm' && axis[1] >= '1' && axis[1] <= '3' && strcmp(axis + 2, "turn") == 0) {
+        if (n != 1 && n != -1) return "Use 1 for one rotation forward, -1 for back";
+        int32_t way, speed, turn;
+        axis_drive(axis[1] - '1', &way, &speed, &turn);
+        PM.hal->stepper_move(axis[1] - '1', n * turn * way, step_us(speed, turn));
+        return NULL;
+    }
     int motor = strcmp(axis, "m1") == 0 ? 0 : strcmp(axis, "m2") == 0 ? 1 : strcmp(axis, "m3") == 0 ? 2 : -1;
     if (motor >= 0) {
         if (!n || n < -512 || n > 512) return "Move 1 to 512 half-steps in either direction";
@@ -690,6 +721,10 @@ void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
         if (PM.cfg.cfgRev < 2) {            // once: both magazines count by the turns of their droppers
             PM.cfg.sensorA = PM.cfg.sensorB = 4;
             PM.cfg.cfgRev = 2; PM.dirty = true;
+        }
+        if (PM.cfg.cfgRev < 3) {            // once: half a rotation more after the last count
+            PM.cfg.lastTurn = 2048;
+            PM.cfg.cfgRev = 3; PM.dirty = true;
         }
         if (!sku_find(PM.loaded)) PM.loaded[0] = 0;
     } else {

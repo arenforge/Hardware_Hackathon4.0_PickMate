@@ -204,7 +204,7 @@ fell into a pretend box, and why a different motor or sensor means changing one 
    make screws stick or make a sensor miss them, and speed time up. Stock, settings and orders are
    kept between runs in `firmware/sim/pickmate.dat`; delete that file to start fresh.
 
-2. **Run the tests.** 332 checks, each comparing what the firmware believes with what really fell
+2. **Run the tests.** 369 checks, each comparing what the firmware believes with what really fell
    into the pretend box:
 
    ```bash
@@ -309,7 +309,7 @@ What changes from the web page, with no reflash and no rebuild:
 
 ## Testing
 
-- **332 automated checks** run the same firmware logic against a simulated machine, and compare
+- **369 automated checks** run the same firmware logic against a simulated machine, and compare
   what the firmware believes with what really fell into the simulated box (`make test` in
   `firmware/sim`).
 - **The web page** was run in a browser against the laptop simulator at laptop and phone sizes:

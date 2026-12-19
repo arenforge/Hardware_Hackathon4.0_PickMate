@@ -104,6 +104,26 @@ static void portal_setup(void) {
     CHECK(pm_hist_count() == 1); CHECK(SIM.box[0] == 5);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 5); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
 
+    // during the belt run the dropper can be run and stopped by hand, outside the count
+    fresh(); CHECK(pm_control("feed") != NULL); CHECK(pm_control("hold") != NULL);
+    CHECK(pm_order_add("M4x10", 2, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(4000);
+    CHECK(status().state == PM_FLUSHING); CHECK(pm_control("feed") == NULL); advance(1000);
+    CHECK(SIM_HAL.stepper_busy(PM_AXIS_DRUM)); advance(25000);
+    CHECK(status().state == PM_FLUSHING); CHECK(SIM_HAL.stepper_busy(PM_AXIS_DRUM)); CHECK(status().ir1 == 2);
+    CHECK(pm_control("hold") == NULL); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM)); advance(5000);
+    CHECK(status().state == PM_FLUSHING); CHECK(SIM_HAL.stepper_busy(PM_AXIS_BELT)); advance(25000);
+    CHECK(status().state == PM_IDLE); CHECK(pm_hist_count() == 1);
+    if (pm_hist_at(0)) CHECK(pm_hist_at(0)->ir1 == 2);
+    // the dropper can be stopped by hand before the count is reached; the belt still carries what fell
+    fresh(); CHECK(pm_order_add("M4x10", 50, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(4000);
+    CHECK(status().state == PM_RUNNING); CHECK(pm_control("hold") == NULL);
+    CHECK(status().state == PM_FLUSHING); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM)); advance(25000);
+    CHECK(status().state == PM_IDLE); CHECK(pm_hist_count() == 1);
+    // one exact rotation, to check the steps-per-turn setting
+    fresh(); CHECK(pm_jog("m1turn", 2) != NULL); CHECK(pm_jog("m1turn", 1) == NULL);
+    CHECK(SIM_HAL.stepper_busy(PM_AXIS_DRUM)); advance(5000); CHECK(SIM_HAL.stepper_busy(PM_AXIS_DRUM));
+    advance(3000); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM));
+
     // with a single box, the next order starts without anyone saying the box was emptied
     fresh(); CHECK(pm_order_add("M4x10", 2, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
     CHECK(pm_hist_count() == 1); CHECK(pm_bay(0)->state == PM_BAY_READY);
@@ -130,7 +150,8 @@ static void portal_setup(void) {
     fresh(); static pm_persist_t older; pm_export(&older);
     older.cfg.cfgRev = 0; older.cfg.transportAMs = 10000; older.cfg.transportBMs = 7000;
     pm_init(&SIM_HAL, &older, true);
-    CHECK(pm_config()->transportAMs == 20000); CHECK(pm_config()->transportBMs == 7000); CHECK(pm_config()->cfgRev == 2);
+    CHECK(pm_config()->transportAMs == 20000); CHECK(pm_config()->transportBMs == 7000); CHECK(pm_config()->cfgRev == 3);
+    CHECK(pm_config()->lastTurn == 2048);
     // ... and is switched once to counting by the turns of the droppers, so an order runs with no sensor at all
     CHECK(pm_sensor_of(0) == -1); CHECK(pm_sensor_of(1) == -1);
     SIM.quick = true; SIM.flip = true;                                  // whatever the sensors do is ignored
@@ -147,7 +168,7 @@ static void portal_setup(void) {
     for (int i = 0; i < 4000 && status().state != PM_FLUSHING; i++) advance(5);
     CHECK(status().state == PM_FLUSHING); CHECK(status().ir1 == 6);
     CHECK(SIM_HAL.stepper_busy(PM_AXIS_DRUM));                           // it finishes one more pocket so the last screw drops
-    advance(2000); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM));           // and then stops by itself
+    advance(5000); CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM));           // and then stops by itself
     advance(45000); CHECK(pm_hist_count() == 1); CHECK(status().state == PM_IDLE);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 6); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
     CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM)); CHECK(pm_sku_find("M4x10")->stock == 94);

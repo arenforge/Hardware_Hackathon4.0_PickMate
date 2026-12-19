@@ -53,7 +53,8 @@ static void put_state(pm_buf_t *b, uint32_t since) {
     }
     pm_buf_printf(b, "\"recovery\":%d,\"attempt\":%d,\"beltTailMs\":%lu,", PM.recovery_phase, PM.recovery_attempt, (unsigned long)tail);
     pm_buf_printf(b, "\"dropper\":%d,\"run\":[%d,%d,%d],", PM.dropper, PM.run_dir[0], PM.run_dir[1], PM.run_dir[2]);
-    pm_buf_printf(b, "\"pulses\":[%lu,%lu],", (unsigned long)PM.pulses[0], (unsigned long)PM.pulses[1]);
+    pm_buf_printf(b, "\"pulses\":[%lu,%lu],\"feeding\":%d,", (unsigned long)PM.pulses[0], (unsigned long)PM.pulses[1],
+                  PM.active && PM.state == PM_FLUSHING ? PM.feeding : 0);
     pm_buf_printf(b, "\"orderId\":%u,\"sku\":", PM.active ? (unsigned)PM.job.id : 0u);
     pm_buf_json_str(b, PM.active ? PM.job.sku : "");
     pm_buf_printf(b, ",\"note\":"); pm_buf_json_str(b, PM.active ? PM.job.note : "");

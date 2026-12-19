@@ -15,7 +15,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 
 | Request | Reply |
 | --- | --- |
-| `GET /api/info` | `{"name":"PickMate","fw":"0.6.7-candidate","sim":false}` |
+| `GET /api/info` | `{"name":"PickMate","fw":"0.6.8-candidate","sim":false}` |
 | `GET /api/state?since=N` | Everything the page shows. `ev` holds only log lines newer than `N`. |
 | `GET /api/history` | `{"hist":[...],"moves":[...]}`: finished orders and stock changes, newest first. |
 | `GET /api/history.csv` | The finished orders as CSV. The `ir1` column is the count. |
@@ -26,7 +26,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 
 ```json
 {
-  "name": "PickMate", "fw": "0.6.7-candidate", "sim": false, "up": 81234, "epoch": 1797489000,
+  "name": "PickMate", "fw": "0.6.8-candidate", "sim": false, "up": 81234, "epoch": 1797489000,
   "net": { "mode": "own", "ip": "192.168.4.1", "ssid": "PickMate", "sta": "off", "staIp": "" },
   "m": {
     "state": "running", "fault": "none", "wait": "none", "active": true,
@@ -86,7 +86,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 | Request | Body | What it does |
 | --- | --- | --- |
 | `POST /api/order` | `{"sku":"M4x10","qty":20,"bay":-1,"note":""}` | Adds an order to the queue (8 at most, 1 to 999 screws). `bay` is -1 for the first empty section, or the number of a section that is switched on, from 0. Replies `{"ok":true,"id":5}`. It does not start by itself. |
-| `POST /api/control` | `{"action":"start"}` | `start` runs the first waiting order. `pause`, `resume`. `done` ends the belt run after the count is reached, when the screws are already in the box. `abort` or `stop` ends the running order or a motor test and switches every motor off. Also `{"action":"time","epoch":1797489000}` to set the clock. |
+| `POST /api/control` | `{"action":"start"}` | `start` runs the first waiting order. `pause`, `resume`. `done` ends the belt run after the count is reached, when the screws are already in the box. `hold` stops the dropper by hand and `feed` runs it by hand during that belt run; neither changes the count. `abort` or `stop` ends the running order or a motor test and switches every motor off. Also `{"action":"time","epoch":1797489000}` to set the clock. |
 | `POST /api/order/cancel` | `{"id":5}` | Removes a waiting order. |
 | `POST /api/bay/clear` | `{"bay":-1}` | Marks the box as emptied. With several sections: a section number, or `-1` for all. |
 | `POST /api/stock` | `{"sku":"...","delta":50,"reason":"Refill"}` or `{"sku":"...","set":40}` | Adds to the stock, or sets it. Refused while an order is running. |

@@ -293,6 +293,8 @@ function renderLive(s, prev) {
     (m.fault === 'empty' ? ' If its sensor is not connected, set that magazine to No sensor under Machine, Settings, Exit sensors.' : '');
   else if (m.state === 'paused') phase = 'Paused. Press Resume to carry on.';
   else if (m.state === 'moving') phase = 'Getting the box ready.';
+  else if (m.state === 'flushing' && m.feeding === 1) phase = 'The dropper is turning by hand. Stop it when enough have fallen.';
+  else if (m.state === 'flushing' && m.feeding === 2) phase = 'Dropper stopped. The belt is carrying the screws to the box: ' + tailSecs(m) + ' s.';
   else if (m.state === 'flushing') phase = 'All ' + m.target + ' counted. The belt is carrying the last ones to the box: ' + tailSecs(m) + ' s.';
   else if (m.recovery) phase = 'No screw for a moment. Backing up to free it: try ' + m.attempt + ' of 3.';
   else if (slow) phase = 'Waiting for the next screw from magazine ' + L + '.' + (m.attempt ? ' Tried to free it ' + m.attempt + ' of 3 times.' : '');
@@ -303,8 +305,9 @@ function renderLive(s, prev) {
   let c;
   if (m.state === 'fault') c = B('Stop this order', 'abort', 'btn-danger btn-go');
   else if (m.state === 'paused') c = B('Resume', 'resume', 'btn-primary') + B('Stop', 'abort', 'btn-danger');
-  else if (m.state === 'running') c = B('Pause', 'pause') + B('Stop', 'abort', 'btn-danger');
-  else if (m.state === 'flushing') c = B('Screws are in the box: stop the belt', 'done', 'btn-primary') + B('Stop', 'abort', 'btn-danger');
+  else if (m.state === 'running') c = B('Pause', 'pause') + B('Stop the dropper', 'hold') + B('Stop', 'abort', 'btn-danger');
+  else if (m.state === 'flushing') c = (m.feeding === 1 ? B('Stop the dropper', 'hold', 'btn-primary') : B('Run the dropper', 'feed'))
+    + B('Screws are in the box: stop the belt', 'done', 'btn-primary') + B('Stop', 'abort', 'btn-danger');
   else c = B('Stop', 'abort', 'btn-danger');
   html($('#live-controls'), c);
 }
@@ -473,10 +476,10 @@ const NONE = 'No sensor: count by the turns of the dropper';
 const HDR_A = { 0: 'IR1 header (J5)', 2: 'IR2 header (J6)', 3: 'IR3 header (J7)', 4: NONE }, HDR_B = { 0: 'IR2 header (J6)', 1: 'IR1 header (J5)', 3: 'IR3 header (J7)', 4: NONE };
 // [title, [[setting, label, hint, choices]]]. choices 'sku' lists the screws.
 const CFG = [
-  ['Dropper A (motor M1)', [['drumRpm10', 'Speed', 'In tenths of a turn per minute: 100 is 10 rpm'], ['drumDir', 'Direction', '', DIR], ['drumSteps', 'Steps per turn', '4096 for a 28BYJ-48'],
+  ['Dropper A (motor M1)', [['drumRpm10', 'Speed', 'In tenths of a turn per minute: 100 is 10 rpm'], ['drumDir', 'Direction', '', DIR], ['drumSteps', 'Steps in one full rotation', 'To calibrate: press One full rotation under Test the parts, and change this until the dropper turns exactly once. 4096 for a 28BYJ-48'],
     ['grooves', 'Screws released in one turn', 'Used only when magazine A runs without a sensor'],
-    ['lastTurn', 'Extra steps after the last screw', 'Both droppers, without a sensor: how far the dropper keeps turning so the last screw drops. 683 is one pocket of six']]],
-  ['Dropper B (motor M2)', [['stripRpm10', 'Speed', 'In tenths of a turn per minute'], ['stripDir', 'Direction', '', DIR], ['stripSteps', 'Steps per turn'],
+    ['lastTurn', 'Extra steps after the last screw', 'Both droppers, without a sensor: how far the dropper keeps turning so the last screw drops. 2048 is half a rotation, 4096 a full one']]],
+  ['Dropper B (motor M2)', [['stripRpm10', 'Speed', 'In tenths of a turn per minute'], ['stripDir', 'Direction', '', DIR], ['stripSteps', 'Steps in one full rotation', 'To calibrate: press One full rotation under Test the parts, and change this until the dropper turns exactly once'],
     ['teeth', 'Screws released in one turn', 'Used only when magazine B runs without a sensor']]],
   ['Belt (motor M3)', [['beltRpm10', 'Speed', 'In tenths of a turn per minute'], ['beltDir', 'Direction', '', DIR], ['beltSteps', 'Steps per turn'],
     ['transportAMs', 'Keep running after the last screw from A', 'Milliseconds. Long enough for a screw to ride from A to the box'],
