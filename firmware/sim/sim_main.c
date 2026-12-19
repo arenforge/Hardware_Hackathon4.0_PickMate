@@ -151,7 +151,7 @@ int main(int argc, char **argv) {
     printf("PickMate simulator %s\n  web app:  http://localhost:%d\n  files:    %s\n  Ctrl+C to stop\n", PM_FW_VERSION, port, web_dir);
     fflush(stdout);
 
-    uint64_t last = real_ms(), dirty_since = 0;
+    uint64_t last = real_ms(), dirty_since = 0, owed = 0;   // owed: pretend time not run yet, in ms
     for (;;) {
         fd_set rd; FD_ZERO(&rd); FD_SET(srv, &rd);
         struct timeval tv = { 0, 5000 };
@@ -160,10 +160,11 @@ int main(int argc, char **argv) {
             if (fd >= 0) { handle(fd); close(fd); }
         }
         uint64_t now = real_ms();
-        uint64_t due = (now - last) * (uint64_t)SIM_SPEED;
+        owed += (now - last) * (uint64_t)SIM_SPEED;
         last = now;
-        if (due > 3000) due = 3000;
-        for (uint64_t t = 0; t < due; t += 5) { sim_advance(5); pm_tick(); }
+        if (owed > 3000) owed = 3000;
+        // run whole 5 ms ticks and keep the remainder, so the pretend clock does not run ahead of the real one
+        for (; owed >= 5; owed -= 5) { sim_advance(5); pm_tick(); }
         if (pm_dirty()) { if (!dirty_since) dirty_since = now; if (now - dirty_since > 1500) { save_state(); dirty_since = 0; } }
     }
 }

@@ -10,19 +10,24 @@
 #define PIN_DRUM_IN4   16
 
 // Strip stepper: second 28BYJ-48 on its own ULN2003 board
-#define PIN_STRIP_IN1  6
-#define PIN_STRIP_IN2  7
-#define PIN_STRIP_IN3  8
-#define PIN_STRIP_IN4  9
+#define PIN_STRIP_IN1  9
+#define PIN_STRIP_IN2  8
+#define PIN_STRIP_IN3  7
+#define PIN_STRIP_IN4  6
+// Belt M3, ULN2003 IN1..IN4.
+#define PIN_BELT_IN1   2
+#define PIN_BELT_IN2   1
+#define PIN_BELT_IN3   4
+#define PIN_BELT_IN4   5
 
 #define PIN_SERVO      10      // MG90S signal wire (the servo takes 5 V from the supply, not from the board)
 
 // IR sensor modules. Power them from 3.3 V so their output never exceeds what the ESP32 accepts.
-#define PIN_IR1        1
-#define PIN_IR2        2
-#define PIN_IR_DROP    18      // optional third sensor at the drum exit, used only when switched on in the settings
+#define PIN_IR1        17
+#define PIN_IR2        18
+#define PIN_IR_DROP    37      // optional third sensor at the drum exit, used only when switched on in the settings
 
-#define PIN_BUZZER     17      // through the BC847 transistor: high = sound
+// PCB v2 has no buzzer; no output pin is assigned.
 #define BUZZER_PASSIVE 0       // 0: buzzer with its own oscillator (just needs power). 1: bare piezo, driven with a 2.7 kHz tone
 
 // Status light: the RGB LED (NeoPixel) that is already on the board
@@ -40,7 +45,9 @@
 // The board's documentation does not give the next six values. They are the usual ones for this size of panel.
 // If the picture is wrong on first power-up, docs/WIRING.md says which one to change.
 #define LCD_BL_ON_LEVEL 1      // screen stays dark: try 0
-#define LCD_INVERT      1      // colours look like a photo negative: try 0
+#define LCD_INVERT      0      // confirmed on the Lucid: inversion produces a photo negative
+#define LCD_DIAGNOSTIC  0      // geometry accepted; show live commissioning status
+#define LCD_SPI_HZ      4000000 // diagnostic trial: isolate transfer integrity from panel geometry
 #define LCD_BGR         1      // red and blue are swapped (the red STOPPED banner and amber words look blue): try 0
 #define LCD_FLIP        0      // picture is upside down: 1
 #define LCD_X_OFFSET    1      // picture is shifted sideways or has a strip of noise at an edge: try 0

@@ -1,7 +1,7 @@
 # Laptop build of the PickMate core: tests and a simulator that serves the real web app.
 #   make test        run the tests
 #   make sim         build ./pickmate-sim
-#   make run         start the simulator on http://localhost:8080
+#   make run         start the simulator on http://localhost:8080 (stock and settings are kept in pickmate.dat)
 #   make wasm        rebuild the in-browser demo (needs clang, wasm-ld and wasi-libc)
 #   make lcd-preview draw the board's LCD screens to lcd-*.ppm image files
 CC      ?= cc
@@ -21,7 +21,7 @@ pickmate-sim: sim_main.c $(SRC) $(CORE)/include/pm_core.h $(CORE)/pm_internal.h 
 	$(CC) $(CFLAGS) $(INC) -o $@ sim_main.c $(SRC)
 
 run: pickmate-sim
-	./pickmate-sim --web ../../webapp --port 8080
+	./pickmate-sim --web ../../webapp --port 8080 --state pickmate.dat
 
 # The browser demo: the same C files as WebAssembly, written into the web app as one JavaScript file.
 WASM_CC ?= clang

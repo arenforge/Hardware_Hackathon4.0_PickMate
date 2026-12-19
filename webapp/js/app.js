@@ -1,6 +1,8 @@
 // PickMate web app. Plain script, no build step, so the same files can live inside the ESP32.
-// It talks to /api/* on the board (or the laptop simulator). When there is no board it loads
-// the firmware core as WebAssembly and runs a pretend machine inside the page: the demo.
+// It talks to /api/* on the board, or on the laptop simulator (firmware/sim), which runs the same core.
+//
+// The machine it shows: magazine A and magazine B each drop screws one at a time past an exit
+// sensor onto a belt, and the belt carries them to the box. An order is: one magazine, one number.
 (function () {
 'use strict';
 
@@ -14,86 +16,22 @@ const store = {
 const cache = new WeakMap();
 function html(el, s) { if (cache.get(el) !== s) { cache.set(el, s); el.innerHTML = s; } }
 function text(el, s) { s = String(s); if (el.textContent !== s) el.textContent = s; }
-
-// ================================================================ the demo machine (WebAssembly)
-const Demo = {
-  ex: null, timer: 0, last: 0, carry: 0, savedAt: 0,
-  async start() {
-    if (!this.ex) {
-      if (!window.PICKMATE_CORE_WASM) await loadScript('js/core.wasm.js');
-      const mod = await WebAssembly.compile(unb64(window.PICKMATE_CORE_WASM));
-      const imports = {};
-      for (const i of WebAssembly.Module.imports(mod)) (imports[i.module] = imports[i.module] || {})[i.name] = () => 0;
-      this.ex = (await WebAssembly.instantiate(mod, imports)).exports;
-      if (this.ex._initialize) this.ex._initialize();
-      let have = 0;
-      const saved = store.get('pm.demo.v1');
-      if (saved) {
-        try {
-          const raw = unb64(saved);
-          if (raw.length === this.ex.pm_w_store_size()) { new Uint8Array(this.ex.memory.buffer).set(raw, this.ex.pm_w_store()); have = 1; }
-        } catch (e) { /* start fresh */ }
-      }
-      this.ex.pm_w_init((Math.random() * 0x7ffffffe | 0) + 1, have, Math.floor(Date.now() / 1000));
-    }
-    this.last = performance.now();
-    clearInterval(this.timer);
-    this.timer = setInterval(() => this.tick(), 50);
-  },
-  stop() { clearInterval(this.timer); this.timer = 0; },
-  tick() {
-    const now = performance.now();
-    const due = now - this.last + this.carry;
-    const ms = Math.floor(due / 5) * 5;
-    this.last = now; this.carry = due - ms;
-    if (ms > 0) this.ex.pm_w_tick(Math.min(ms, 3000));
-    if (now - this.savedAt > 2000) {
-      this.savedAt = now;
-      if (this.ex.pm_w_save()) store.set('pm.demo.v1', b64(new Uint8Array(this.ex.memory.buffer, this.ex.pm_w_store(), this.ex.pm_w_store_size())));
-    }
-  },
-  put(i, s) {
-    const bytes = new TextEncoder().encode(s || '');
-    const n = Math.min(bytes.length, this.ex.pm_w_in_size() - 1);
-    const mem = new Uint8Array(this.ex.memory.buffer), p = this.ex.pm_w_in(i);
-    mem.set(bytes.subarray(0, n), p); mem[p + n] = 0;
-  },
-  call(method, path, body) {
-    const q = path.indexOf('?');
-    this.put(0, method); this.put(1, q < 0 ? path : path.slice(0, q)); this.put(2, q < 0 ? '' : path.slice(q + 1)); this.put(3, body ? JSON.stringify(body) : '');
-    const status = this.ex.pm_w_api();
-    const out = new Uint8Array(this.ex.memory.buffer, this.ex.pm_w_out(), this.ex.pm_w_out_len());
-    return { status, text: new TextDecoder().decode(out.slice()) };
-  },
-};
-function loadScript(src) {
-  return new Promise((ok, fail) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = ok; s.onerror = () => fail(new Error('The demo files are missing'));
-    document.head.appendChild(s);
-  });
-}
-function unb64(s) { const bin = atob(s), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
-function b64(a) { let s = ''; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ================================================================ talking to the machine
-const T = { mode: 'starting', base: '', fails: 0, gen: 0, note: '' };   // mode: starting | board | laptop | demo
+const T = { mode: 'search', base: '', fails: 0, gen: 0 };   // mode: search | board | laptop
 function timedFetch(url, opt, ms) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   return fetch(url, Object.assign({ signal: c.signal, cache: 'no-store' }, opt)).finally(() => clearTimeout(t));
 }
 async function api(method, path, body) {
-  let r;
-  if (T.mode === 'demo') r = Demo.call(method, path, body);
-  else {
-    // text/plain keeps the browser from sending a preflight request the board would have to answer
-    const res = await timedFetch(T.base + path, { method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'text/plain' } : undefined }, 4000);
-    r = { status: res.status, text: await res.text() };
-  }
-  if (/\.csv$/.test(path)) return r.text;
+  // text/plain keeps the browser from sending a preflight request the board would have to answer
+  const res = await timedFetch(T.base + path, { method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'text/plain' } : undefined }, 4000);
+  const raw = await res.text();
+  if (/\.csv$/.test(path)) return raw;
   let j;
-  try { j = JSON.parse(r.text); } catch (e) { throw new Error('The machine sent an answer this page could not read'); }
-  if (r.status !== 200 || j.ok === false) throw new Error(j.error || 'The machine refused that');
+  try { j = JSON.parse(raw); } catch (e) { throw new Error('The machine sent an answer this page could not read'); }
+  if (res.status !== 200 || j.ok === false) throw new Error(j.error || 'The machine refused that');
   return j;
 }
 async function probe(base) {
@@ -103,36 +41,41 @@ async function probe(base) {
     return j && j.name === 'PickMate' ? j : null;
   } catch (e) { return null; }
 }
-function resetState() { S = null; H = { hist: [], moves: [] }; C = null; LOG = []; seq = 0; histN = -1; cfgN = -1; lineSig = ''; T.fails = 0; T.gen++; }
+
+let S = null, H = { hist: [], moves: [] }, C = null, LOG = [], seq = 0, histN = -1, cfgN = -1;
+function resetState() { S = null; H = { hist: [], moves: [] }; C = null; LOG = []; seq = 0; histN = -1; cfgN = -1; T.fails = 0; T.gen++; }
 async function useBoard(base, info) {
-  Demo.stop(); resetState();
-  T.base = base; T.mode = info.sim ? 'laptop' : 'board'; T.note = '';
+  clearTimeout(searchTimer);
+  resetState();
+  T.base = base; T.mode = info.sim ? 'laptop' : 'board';
   try { await api('POST', '/api/control', { action: 'time', epoch: Math.floor(Date.now() / 1000) }); } catch (e) { /* the clock is a nicety */ }
   poll(T.gen);
 }
-async function useDemo(note) {          // returns an error message, or '' when the demo is running
-  try { await Demo.start(); } catch (e) { return e.message || 'The demo could not start in this browser'; }
-  resetState();
-  T.mode = 'demo'; T.base = ''; T.note = note || '';
-  poll(T.gen);
-  return '';
+// Look for a machine: the address typed earlier, then whoever served this page, then the board's own network.
+let searchTimer = 0;
+async function search() {
+  const list = [];
+  const saved = store.get('pm.base');
+  if (saved) list.push(saved);
+  if (/^https?:$/.test(location.protocol)) list.push('');
+  if (location.protocol !== 'https:') list.push('http://192.168.4.1');
+  for (const base of list) {
+    const info = await probe(base);
+    if (T.mode !== 'search') return;
+    if (info) { await useBoard(base, info); return; }
+  }
+  searchTimer = setTimeout(search, 2500);
 }
-async function boot() {
-  const saved = store.get('pm.base') || '';
-  const ownHost = /^https?:$/.test(location.protocol) && /^(localhost|\d+\.\d+\.\d+\.\d+|.+\.local)$/.test(location.hostname);
-  let info = null, base = '';
-  if (store.get('pm.mode') !== 'demo') {
-    if (saved) { base = saved; info = await probe(saved); }
-    if (!info && ownHost) { base = ''; info = await probe(''); }
-  }
-  if (info) await useBoard(base, info);
-  else {
-    const err = await useDemo(saved ? 'No board answered at ' + saved + ', so this is the demo.' : '');
-    if (err) { T.note = 'Nothing to show yet: no board answered, and the demo could not start (' + err + ').'; renderChrome(); }
-  }
+async function connectTo(typed) {
+  let base = (typed || '').trim().replace(/\/+$/, '');
+  if (base && !/^https?:\/\//.test(base)) base = 'http://' + base;
+  const info = await probe(base);
+  if (!info) { toast('No PickMate answered at ' + (base || 'this address') + '. Check the Wi-Fi and the address.', true); return; }
+  store.set('pm.base', base || null);
+  await useBoard(base, info);
+  toast(info.sim ? 'Connected to the simulator' : 'Connected to the board');
 }
 
-let S = null, H = { hist: [], moves: [] }, C = null, LOG = [], seq = 0, histN = -1, cfgN = -1;
 async function poll(gen) {
   if (gen !== T.gen) return;
   try {
@@ -144,7 +87,7 @@ async function poll(gen) {
     if (gen !== T.gen) return;
     if (++T.fails >= 3) renderChrome();
   }
-  setTimeout(() => poll(gen), S && S.m.active ? 300 : 800);
+  setTimeout(() => poll(gen), S && (S.m.active || S.queue.length || (S.m.run || []).some(Boolean)) ? 250 : 800);
 }
 function onState(s) {
   if (s.seq < seq) { LOG = []; seq = 0; }          // the board restarted
@@ -156,289 +99,355 @@ function onState(s) {
   if (s.cfgN !== cfgN) { cfgN = s.cfgN; loadConfig(); }
   render(prev);
 }
-async function loadHistory() { try { H = await api('GET', '/api/history'); renderOrders(); renderInventory(); renderLive(S); } catch (e) { /* next poll retries */ } }
-async function loadConfig() { try { C = await api('GET', '/api/config'); renderConfig(); lineSig = ''; if (S) renderLine(S); } catch (e) { cfgN = -1; } }
+async function loadHistory() { try { H = await api('GET', '/api/history'); if (S) render(S); } catch (e) { histN = -1; } }
+async function loadConfig() { try { C = await api('GET', '/api/config'); renderConfig(); if (S) render(S); } catch (e) { cfgN = -1; } }
 async function act(path, body, done) {
   try {
     const r = await api('POST', path, body);
     if (done) toast(done);
     try { onState(await api('GET', '/api/state?since=' + seq)); } catch (e) { /* the poll will catch up */ }
-    loadHistory();
+    if (/stock|sku|bay/.test(path)) loadHistory();
     return r;
   } catch (e) { toast(e.name === 'AbortError' || e instanceof TypeError ? 'The machine did not answer. Check the connection.' : e.message, true); return null; }
 }
 
 // ================================================================ words
 const RESULT = {
-  ok: ['Correct', 'good'], mismatch: ['Sensors disagree', 'bad'], over: ['Too many', 'bad'], short: ['Too few', 'bad'],
-  aborted: ['Stopped early', 'quiet'], unverified: ['Not checked', 'warn'],
+  ok: ['Correct count', 'good'], unverified: ['Correct count', 'good'], short: ['Too few', 'bad'], over: ['Too many', 'bad'],
+  mismatch: ['Recount needed', 'bad'], aborted: ['Stopped early', 'warn'],
 };
+const LET = ['A', 'B'];
+// Which screw each magazine holds. The settings store it as a position in the screw list, counted from 1.
+function magazines(s) {
+  const c = C ? C.cfg : { magazineA: 1, magazineB: 2 };
+  return [c.magazineA, c.magazineB].map((n, i) => ({ i, L: LET[i], sku: n > 0 ? s.skus[n - 1] || null : null }));
+}
+function magOf(s, id) { const m = magazines(s).find(x => x.sku && x.sku.id === id); return m ? m.L : ''; }
 const skuName = id => { const k = S && S.skus.find(x => x.id === id); return k ? k.name : (id || 'nothing'); };
 const dur = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+const pct = (a, b) => b > 0 ? Math.max(0, Math.min(100, Math.round(a * 100 / b))) : 0;
+const screws = n => n + (n === 1 ? ' screw' : ' screws');
 function clock(epoch) {
   if (!epoch) return '';
   const d = new Date(epoch * 1000);
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
-function statusLine(s) {
-  const m = s.m, q = s.queue[0];
-  if (m.state === 'fault') return [m.fault === 'empty' ? 'Stopped: no screws are coming out. Refill the magazine or clear the jam, then press Resume.' : 'Stopped: a motor did not finish its move. Check the wiring and the 5 V supply.', 'bad'];
-  if (m.state === 'paused') return ['Paused at ' + m.ir1 + ' of ' + m.target + '.', 'warn'];
-  if (m.state === 'running') return ['Picking order #' + m.orderId + ': ' + m.ir1 + ' of ' + m.target + ' ' + skuName(m.sku), ''];
-  if (m.state === 'flushing') return ['Order #' + m.orderId + ': carrying the last screws to the box', ''];
-  if (m.state === 'moving') return ['Order #' + m.orderId + (oneBox(s) ? ': getting the box ready' : ': turning the box to bay ' + (m.bay + 1)), ''];
-  if (m.wait === 'changeover' && q) return ['Waiting: order #' + q.id + ' needs ' + skuName(q.sku) + ' in the magazine', 'warn'];
-  if (m.wait === 'bays') return [oneBox(s) ? 'Waiting: the box is full. Take the screws out and mark it as emptied' : 'Waiting: no empty bay. Take the screws out and mark a bay as emptied', 'warn'];
-  if (m.wait === 'stock' && q) return ['Waiting: not enough ' + skuName(q.sku) + ' in stock for order #' + q.id, 'warn'];
-  if (m.wait === 'start') return ['Ready: press Start to run the queue', ''];
-  return ['Ready. The magazine holds ' + skuName(s.loaded) + '.', ''];
-}
-
-// ================================================================ bars, header, floating buttons
-let barAt = 0, barTimer = 0;
-function barMessages() {
-  const list = ['PickMate: you type the number, it picks exactly that.'];
-  if (T.note) list.unshift(T.note);
-  if (T.mode === 'demo') list.push('Demo mode: a pretend machine is running in your browser. Nothing here moves real hardware.');
-  if (T.mode === 'laptop') list.push('Laptop simulator: the real firmware logic driving a pretend machine.');
-  if (T.mode === 'board') list.push('Connected to the PickMate board' + (S && S.net.ip ? ' at ' + S.net.ip : '') + '.');
-  list.push('Every screw is counted twice, by IR 1 and by IR 2. If the counts differ, the buzzer sounds.');
-  if (S) for (const k of S.skus) if (k.stock <= k.reorder) list.push(k.name + ' is running low: ' + k.stock + ' left.');
-  return list;
-}
-function showBar(step) {
-  const list = barMessages();
-  barAt = (barAt + step + list.length) % list.length;
-  text($('#bar1-text'), list[barAt]);
-}
-function renderChrome() {
-  const off = T.fails >= 3;
-  const conn = $('#conn');
-  conn.className = 'conn ' + (off ? 'is-off' : T.mode === 'board' ? 'is-board' : T.mode === 'starting' ? '' : 'is-sim');
-  text($('#conn-text'), off ? 'Offline' : { board: 'Board', laptop: 'Simulator', demo: 'Demo', starting: 'Starting' }[T.mode]);
-  const b2 = $('#bar2');
-  let line = ['Starting up', ''];
-  if (off) line = ['Cannot reach the machine' + (T.base ? ' at ' + T.base : '') + '. Trying again.', 'bad'];
-  else if (T.mode === 'starting' && T.note) line = [T.note, 'bad'];
-  else if (S) line = statusLine(S);
-  text($('#bar2-text'), line[0]);
-  b2.className = 'bar bar-status' + (line[1] === 'bad' ? ' is-bad' : line[1] === 'warn' ? ' is-warn' : '');
-  showBar(0);
-
-  const n = S ? S.queue.length : 0;
-  const badge = $('#queue-badge'); badge.hidden = !n; text(badge, n);
-  const bub = $('#bubble'), bt = $('#bubble-text');
-  const active = S && S.m.active;
-  bt.hidden = !active; $('svg', bub).style.display = active ? 'none' : '';
-  if (active) text(bt, S.m.ir1 + '/' + S.m.target);
-  bub.classList.toggle('is-bad', !!(S && S.m.state === 'fault'));
-  $('#bench-tab').hidden = !(T.mode === 'demo' || T.mode === 'laptop');
-  $('#csv-link').hidden = !(T.mode === 'board' || T.mode === 'laptop');
-  if (!$('#csv-link').hidden) $('#csv-link').href = T.base + '/api/history.csv';
-}
-
-// ================================================================ pick view
-const sel = { sku: '', bay: -1 };
-// One box (the default) or several bays on the servo: the board lists only the bays that are switched on.
+// One box (the default) or several sections on the servo: the board lists only the sections that are switched on.
 const oneBox = s => s.bays.length === 1;
-const intoBay = (s, i) => oneBox(s) ? '' : ' into bay ' + (i + 1);
-function renderPick(s) {
-  if (!sel.sku || !s.skus.some(k => k.id === sel.sku)) sel.sku = s.loaded || (s.skus[0] && s.skus[0].id) || '';
-  html($('#sku-cards'), s.skus.map(k => {
-    const tag = k.id === s.loaded ? '<span class="tag tag-tray">In the magazine</span>' : '';
-    const stock = k.stock <= 0 ? '<span class="tag tag-bad">Out of stock</span>' : k.stock <= k.reorder ? '<span class="tag tag-warn">Low</span>' : '';
-    return '<button type="button" class="card' + (k.id === sel.sku ? ' on' : '') + '" data-sku="' + esc(k.id) + '" aria-pressed="' + (k.id === sel.sku) + '">' +
-      '<span class="card-art"><svg viewBox="0 0 132 52"><use href="#screw"/></svg></span>' + tag +
-      '<span class="card-name">' + esc(k.name) + '</span><span class="card-meta">' + k.stock + ' in stock ' + stock + '</span></button>';
-  }).join('') || '<p class="empty">No screws yet. Add one under Inventory.</p>');
-  renderOrderSum();
+const tailSecs = m => Math.max(1, Math.ceil((m.beltTailMs || 0) / 1000));
+function faultText(s) {
+  const L = LET[s.m.dropper] || '';
+  return s.m.fault === 'empty' ? 'No screws are coming out of magazine ' + L + '. It is empty or a screw is stuck.'
+    : 'A sensor counted something it should not have. Check the belt and recount the box.';
+}
+function statusLine(s) {
+  const m = s.m, q = s.queue[0], L = LET[m.dropper] || '';
+  if (m.state === 'fault') return ['Stopped: ' + faultText(s), 'bad'];
+  if (m.state === 'paused') return ['Paused at ' + m.ir1 + ' of ' + m.target, 'warn'];
+  if (m.state === 'running' && m.recovery) return ['Freeing a stuck screw in magazine ' + L + ', try ' + m.attempt + ' of 3', 'warn'];
+  if (m.state === 'running') return ['Picking order #' + m.orderId + ': ' + m.ir1 + ' of ' + m.target, ''];
+  if (m.state === 'flushing') return ['All ' + m.target + ' counted. The belt is carrying the last ones to the box: ' + tailSecs(m) + ' s', ''];
+  if (m.state === 'moving') return ['Order #' + m.orderId + ': getting the box ready', ''];
+  const turning = ['dropper A', 'dropper B', 'the belt'].filter((x, i) => (m.run || [])[i]);
+  if (turning.length) return ['Motor test: ' + turning.join(' and ') + ' running. Press Stop on the Machine page when done.', 'warn'];
+  if (q && m.wait === 'bays') return ['Waiting: take the screws out of the box', 'warn'];
+  if (q && m.wait === 'stock') return ['Waiting: not enough ' + skuName(q.sku) + ' in the stock list', 'warn'];
+  if (q && m.wait === 'changeover') return ['Waiting: no magazine holds ' + skuName(q.sku), 'warn'];
+  if (q) return ['Order #' + q.id + ' is ready to start', ''];
+  if (oneBox(s) && s.bays[0].state === 'ready') {
+    const r = s.bays[0].result;
+    return r === 'ok' || r === 'unverified' ? ['Done. Take the screws out of the box.', 'good']
+      : r === 'aborted' ? ['Stopped early. Take the screws out of the box.', 'warn'] : ['The count needs checking. Count the box by hand.', 'warn'];
+  }
+  return ['Ready', ''];
+}
 
-  // what the machine is waiting for, with the button that unblocks it
-  const m = s.m, q = s.queue[0];
-  let p = '';
-  if (m.state === 'fault') p = '<p><b>' + esc(statusLine(s)[0]) + '</b></p><button class="btn btn-primary" data-act="resume">Resume</button><button class="btn btn-danger" data-act="abort">Stop this order</button>';
-  else if (!m.active && q && m.wait === 'changeover') p = '<p><b>Order #' + q.id + ' needs ' + esc(skuName(q.sku)) + '.</b> The magazine holds ' + esc(skuName(s.loaded)) + '. Take those out, load the new screws, then confirm.</p><button class="btn btn-primary" data-load="' + esc(q.sku) + '">The magazine now holds ' + esc(skuName(q.sku)) + '</button>';
-  else if (!m.active && q && m.wait === 'bays') p = oneBox(s) ? '<p><b>Order #' + q.id + ' is waiting for the box.</b> Take the screws of the last order out, then confirm.</p><button class="btn btn-primary" data-clear="-1">The box is emptied</button>'
-    : '<p><b>Order #' + q.id + ' is waiting for an empty bay.</b> Take the screws out of the box, then mark the bays as emptied.</p><button class="btn btn-primary" data-clear="-1">All bays are emptied</button>';
-  else if (!m.active && q && m.wait === 'stock') p = '<p><b>Order #' + q.id + ' needs ' + q.qty + ' &times; ' + esc(skuName(q.sku)) + '</b>, more than the stock list shows. Refill and update the stock, or remove the order.</p><a class="btn" href="#inventory">Open inventory</a>';
-  else if (!m.active && q && m.wait === 'start') p = '<p><b>Order #' + q.id + ' is ready.</b></p><button class="btn btn-primary" data-act="start">Start</button>';
-  const box = $('#prompt');
-  box.hidden = !p; box.className = 'prompt' + (m.state === 'fault' ? ' is-bad' : '');
-  html(box, p);
+// ================================================================ header, status strip, floating count
+let view = 'pick';
+function renderChrome() {
+  const off = T.mode !== 'search' && T.fails >= 3;
+  const conn = $('#conn');
+  conn.className = 'conn ' + (off ? 'is-off' : T.mode === 'board' ? 'is-board' : T.mode === 'laptop' ? 'is-sim' : '');
+  text($('#conn-text'), off ? 'Offline' : { board: 'Connected', laptop: 'Simulator', search: 'Searching' }[T.mode]);
 
-  html($('#now'), m.active
-    ? '<div class="now">Order #' + m.orderId + ' is running: <b>' + m.ir1 + ' of ' + m.target + '</b>' + intoBay(s, m.bay) + '. <a href="#live">Watch it</a><div class="now-bar"><i style="width:' + pct(m.ir1, m.target) + '%"></i></div></div>'
-    : '');
-  html($('#queue'), s.queue.map(o =>
-    '<li><span class="q-id">#' + o.id + '</span><span class="q-what"><b>' + o.qty + ' &times;</b> ' + esc(skuName(o.sku)) +
-    '<small>' + [oneBox(s) ? '' : o.bay < 0 ? 'First empty bay' : 'Bay ' + (o.bay + 1), esc(o.note)].filter(Boolean).join(' &middot; ') + '</small></span>' +
-    '<button class="link" data-cancel="' + o.id + '">Remove</button></li>').join('') ||
-    (m.active ? '' : '<li class="empty">Nothing is waiting. Add an order to get going.</li>'));
+  let line = ['Looking for the machine', ''];
+  if (off) line = ['Cannot reach the machine' + (T.base ? ' at ' + T.base : '') + '. Trying again.', 'bad'];
+  else if (S) line = statusLine(S);
+  text($('#status-text'), line[0]);
+  $('#status').className = 'status' + (line[1] ? ' is-' + line[1] : '');
 
-  html($('#bays'), s.bays.map((b, i) => {
-    const res = RESULT[b.result] || RESULT.ok;
-    const tag = b.state === 'free' ? '<span class="tag tag-quiet">Empty</span>' : b.state === 'filling' ? '<span class="tag tag-tray">Filling</span>' : '<span class="tag tag-' + res[1] + '">' + res[0] + '</span>';
-    return '<div class="bay is-' + b.state + '"><div class="bay-top"><span>' + (oneBox(s) ? 'Box' : 'Bay ' + (i + 1)) + '</span>' + tag + '</div>' +
-      '<div class="bay-n' + (b.state === 'free' ? ' is-free' : '') + '">' + (b.state === 'free' ? '0' : b.qty) + '</div>' +
-      '<div>' + (b.state === 'free' ? 'Ready for an order' : 'Order #' + b.orderId + ' &middot; ' + esc(skuName(b.sku))) + '</div>' +
-      (b.state === 'ready' ? '<button class="btn btn-small" data-clear="' + i + '">Mark as emptied</button>' : '') + '</div>';
+  const m = S && S.m, active = !!(m && m.active);
+  const bub = $('#bubble');
+  bub.hidden = !(active && view !== 'pick');
+  if (active) { text($('#bubble-text'), m.ir1 + ' / ' + m.target); bub.classList.toggle('is-bad', m.state === 'fault'); }
+  document.title = (active ? m.ir1 + '/' + m.target + ' · ' : '') + 'PickMate';
+  $('#bench-tab').hidden = T.mode !== 'laptop';
+  const csv = $('#csv-link');
+  csv.hidden = !S; if (S) csv.href = T.base + '/api/history.csv';
+}
+
+// ================================================================ pick view: one stage that follows the order
+const sel = { sku: store.get('pm.sku') || '', bay: -1 };
+let startingAt = 0;       // when Start was pressed, so the form does not flicker while the order is picked up
+function stageMode(s) {
+  if (!s) return 'off';
+  const m = s.m;
+  if (m.active) return 'live';
+  if (s.queue.length) return Date.now() - startingAt < 1500 && (m.wait === 'none' || m.wait === 'start') ? 'starting' : 'wait';
+  if (oneBox(s) && s.bays[0].state === 'ready') return 'done';
+  return 'form';
+}
+let shown = '';
+function renderPick(s, prev) {
+  const mode = stageMode(s);
+  const show = mode === 'starting' ? 'form' : mode;
+  if (show !== shown) { if (shown && view === 'pick') window.scrollTo(0, 0); shown = show; }   // keep the count in sight when the stage changes
+  for (const k of ['off', 'form', 'live', 'done', 'wait']) $('#st-' + k).hidden = k !== show;
+  $('#headline').hidden = show !== 'form' && show !== 'off';
+  let tone = '';
+  if (show === 'live') tone = s.m.state === 'fault' ? 'is-bad' : s.m.state === 'paused' || s.m.recovery || (s.m.attempt && stalled(s.m)) ? 'is-warn' : 'is-run';
+  else if (show === 'done') tone = RESULT[s.bays[0].result] && RESULT[s.bays[0].result][1] === 'good' ? 'is-good' : 'is-warn';
+  else if (show === 'wait') tone = 'is-warn';
+  $('#stage').className = 'stage' + (tone ? ' ' + tone : '');
+  if (s) {
+    if (show === 'form') renderForm(s, mode === 'starting');
+    else if (show === 'live') renderLive(s, prev);
+    else if (show === 'done') renderDone(s);
+    else if (show === 'wait') renderWait(s);
+    renderSections(s);
+  }
+  renderRig(s, prev, show);
+}
+
+function chosen(s) {
+  const mags = magazines(s).filter(x => x.sku);
+  let m = mags.find(x => x.sku.id === sel.sku);
+  if (!m) { m = mags.find(x => x.sku.stock > 0) || mags[0]; sel.sku = m ? m.sku.id : ''; }
+  return m || null;
+}
+function renderForm(s, starting) {
+  const pick = chosen(s);
+  html($('#mags'), magazines(s).filter(x => x.sku).map(x => {
+    const k = x.sku, on = pick && k.id === pick.sku.id;
+    const tag = k.stock <= 0 ? ' <span class="tag tag-bad">Empty</span>' : k.stock <= k.reorder ? ' <span class="tag tag-warn">Low</span>' : '';
+    return '<button type="button" class="mag' + (on ? ' on' : '') + '" data-sku="' + esc(k.id) + '" aria-pressed="' + !!on + '">' +
+      '<span class="mag-l">' + x.L + '</span>' +
+      '<span class="mag-name">' + esc(k.name) + '</span>' +
+      '<span class="mag-stock"><b>' + k.stock + '</b> in stock' + tag + '</span></button>';
+  }).join('') || '<p class="empty">No magazine has a screw assigned yet. Choose one under Machine, Settings.</p>');
+
+  const multi = !oneBox(s);
+  $('#bay-field').hidden = !multi;
+  if (sel.bay >= s.bays.length) sel.bay = -1;
+  if (multi) html($('#bay-seg'), '<button type="button" data-bay="-1"' + (sel.bay < 0 ? ' class="on"' : '') + '>First empty</button>' +
+    s.bays.map((b, i) => '<button type="button" data-bay="' + i + '"' + (sel.bay === i ? ' class="on"' : '') + (b.state === 'free' ? '' : ' disabled') + '>' + (i + 1) + '</button>').join(''));
+
+  // the newest finished order, while its screws are still in the box (several sections only)
+  const note = $('#last-result'), last = H.hist[0];
+  const bay = multi && last ? s.bays[last.bay] : null;
+  note.hidden = !(bay && bay.state === 'ready' && bay.orderId === last.id);
+  if (!note.hidden) {
+    const r = RESULT[last.result] || RESULT.ok;
+    note.className = 'note is-' + r[1];
+    html(note, '<b>Order #' + last.id + ': ' + r[0].toLowerCase() + '.</b> ' + screws(last.ir1) + ' of ' + esc(skuName(last.sku)) + ' in section ' + (last.bay + 1) + '.');
+  }
+  $('#headline').hidden = !note.hidden;      // the note takes the headline's room, so Start stays in sight
+  renderGo(s, starting);
+}
+function renderGo(s, starting) {
+  const pick = chosen(s), go = $('#go'), qty = parseInt($('#qty').value, 10) || 0;
+  go.disabled = !!starting || !pick;
+  text(go, starting ? 'Starting…' : 'Start picking');
+  let sum = '';
+  if (pick) {
+    sum = qty + ' × ' + pick.sku.name + ' from magazine ' + pick.L + (oneBox(s) ? '' : sel.bay < 0 ? ' into the first empty section' : ' into section ' + (sel.bay + 1));
+    if (qty > pick.sku.stock) sum += '. The stock list shows ' + pick.sku.stock + ', so you will be asked for the real count.';
+  }
+  text($('#go-sum'), sum);
+}
+
+const flow = { id: 0, n: -1, at: 0 };   // when the count last moved, to tell "dropping" from "waiting for the next one"
+function stalled(m) {
+  if (flow.id !== m.orderId || flow.n !== m.ir1) { flow.id = m.orderId; flow.n = m.ir1; flow.at = Date.now(); }
+  return m.state === 'running' && !m.recovery && Date.now() - flow.at > 1800;
+}
+function renderLive(s, prev) {
+  const m = s.m, L = LET[m.dropper] || '', slow = stalled(m);
+  text($('#live-eyebrow'), 'Order #' + m.orderId + ' · ' + skuName(m.sku) + (L ? ' · magazine ' + L : '') + (oneBox(s) ? '' : ' · section ' + (m.bay + 1)));
+  text($('#live-time'), dur(m.elapsed / 1000));
+  const n = $('#live-n');
+  if (n.textContent !== String(m.ir1)) {
+    text(n, m.ir1);
+    if (!calm && prev && prev.m.active) { n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump'); }
+  }
+  text($('#live-target'), m.target);
+  $('#live-bar').style.width = pct(m.ir1, m.target) + '%';
+
+  let phase;
+  if (m.state === 'fault') phase = faultText(s) + ' Stop this order, fix it, then start a new one.';
+  else if (m.state === 'paused') phase = 'Paused. Press Resume to carry on.';
+  else if (m.state === 'moving') phase = 'Getting the box ready.';
+  else if (m.state === 'flushing') phase = 'All ' + m.target + ' counted. The belt is carrying the last ones to the box: ' + tailSecs(m) + ' s.';
+  else if (m.recovery) phase = 'No screw for a moment. Backing up to free it: try ' + m.attempt + ' of 3.';
+  else if (slow) phase = 'Waiting for the next screw from magazine ' + L + '.' + (m.attempt ? ' Tried to free it ' + m.attempt + ' of 3 times.' : '');
+  else phase = 'Magazine ' + L + ' is dropping screws one at a time. Each one is counted as it leaves.';
+  text($('#live-phase'), phase);
+
+  const B = (label, a, cls) => '<button class="btn ' + (cls || '') + '" type="button" data-act="' + a + '">' + label + '</button>';
+  let c;
+  if (m.state === 'fault') c = B('Stop this order', 'abort', 'btn-danger btn-go');
+  else if (m.state === 'paused') c = B('Resume', 'resume', 'btn-primary') + B('Stop', 'abort', 'btn-danger');
+  else if (m.state === 'running') c = B('Pause', 'pause') + B('Stop', 'abort', 'btn-danger');
+  else c = B('Stop', 'abort', 'btn-danger');
+  html($('#live-controls'), c);
+}
+
+function renderDone(s) {
+  const b = s.bays[0], h = H.hist.find(x => x.id === b.orderId);
+  const ordered = h ? h.qty : b.qty, L = magOf(s, b.sku), res = b.result;
+  const good = res === 'ok' || res === 'unverified';
+  text($('#done-eyebrow'), 'Order #' + b.orderId + ' · ' + skuName(b.sku) + (L ? ' · magazine ' + L : ''));
+  text($('#done-title'), good ? screws(b.qty) + (b.qty === 1 ? ' is' : ' are') + ' in the box'
+    : res === 'aborted' ? 'Stopped at ' + b.qty + ' of ' + ordered
+    : res === 'short' ? 'Only ' + b.qty + ' of ' + ordered + ' came out'
+    : res === 'over' ? b.qty + ' counted, ' + ordered + ' ordered' : 'The count is uncertain');
+  text($('#done-sub'), good ? 'Counted one at a time as they left the magazine' + (h ? ', in ' + dur(h.seconds) : '') + '. Take them out of the box.'
+    : res === 'aborted' ? 'Take them out of the box and clear the belt before the next order.'
+    : 'Count the box by hand, then clear the belt before the next order.');
+  $('#done-mark').className = 'done-mark' + (good ? '' : ' is-warn');
+}
+
+function renderWait(s) {
+  const m = s.m, q = s.queue[0], k = s.skus.find(x => x.id === q.sku), L = magOf(s, q.sku);
+  const name = k ? k.name : q.sku;
+  let why, btn;
+  if (m.wait === 'bays') {
+    why = oneBox(s) ? 'The box still holds the last order. Take those screws out first.' : 'Every section of the box is full. Take the screws out first.';
+    btn = '<button class="btn btn-primary btn-go" type="button" data-clear="-1">' + (oneBox(s) ? 'The box is emptied' : 'All sections are emptied') + '</button>';
+  } else if (m.wait === 'stock') {
+    why = 'The stock list shows only ' + (k ? k.stock : 0) + (L ? ' in magazine ' + L : '') + '. Fill the magazine and enter the real count. The order then starts by itself.';
+    btn = '<button class="btn btn-primary btn-go" type="button" data-setstock="' + esc(q.sku) + '">Update the stock</button>';
+  } else if (m.wait === 'changeover') {
+    why = 'No magazine is set to hold ' + name + '.';
+    btn = '<a class="btn btn-go" href="#machine">Open the settings</a>';
+  } else {
+    const blocked = m.ir[1] ? 'A' : m.ir[2] ? 'B' : '';
+    why = blocked ? 'Something is in front of sensor ' + blocked + '. Clear it, then press Start.' : 'Ready when you are.';
+    btn = '<button class="btn btn-primary btn-go" type="button" data-act="start">Start</button>';
+  }
+  html($('#st-wait'),
+    '<p class="eyebrow">Order #' + q.id + ' is waiting</p>' +
+    '<h2 class="done-title">' + q.qty + ' &times; ' + esc(name) + '</h2>' +
+    '<p>' + esc(why) + '</p>' +
+    '<div class="btn-row">' + btn + '</div>' +
+    '<p class="wait-foot"><button class="link" type="button" data-cancel="' + q.id + '">Remove this order</button>' +
+    (s.queue.length > 1 ? ' &middot; ' + (s.queue.length - 1) + ' more waiting' : '') + '</p>');
+}
+
+function renderSections(s) {
+  const box = $('#sections');
+  box.hidden = oneBox(s);
+  if (oneBox(s)) return;
+  html(box, s.bays.map((b, i) => {
+    const r = RESULT[b.result] || RESULT.ok;
+    return '<div class="section is-' + b.state + '"><span class="eyebrow">Section ' + (i + 1) + '</span>' +
+      (b.state === 'free' ? '<b class="is-free">Empty</b>' : '<b>' + (b.state === 'filling' ? s.m.ir1 : b.qty) + ' &times; ' + esc(skuName(b.sku)) + '</b>') +
+      (b.state === 'ready' ? '<span class="tag tag-' + r[1] + '">' + r[0] + '</span><button class="link" type="button" data-clear="' + i + '">Emptied</button>'
+        : b.state === 'filling' ? '<span class="tag tag-run">Filling</span>' : '') + '</div>';
+  }).join(''));
+}
+
+// ---------------------------------------------------------------- the picture of the machine
+const flying = [];
+function dropScrew(i, delay) {
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  g.setAttribute('class', 'tscrew');
+  g.innerHTML = '<rect class="h" x="-10" y="-5" width="6" height="10" rx="1.500"/><rect x="-4" y="-2.500" width="14" height="5" rx="1"/>';
+  $('#rig-screws').appendChild(g);
+  const x0 = i === 0 ? 104 : 264, fall = 0.3, ride = (408 - x0) / 64, tip = 0.4, total = fall + ride + tip;
+  const a = g.animate([
+    { transform: 'translate(' + x0 + 'px,128px)', opacity: 0, offset: 0 },
+    { transform: 'translate(' + x0 + 'px,152px)', opacity: 1, offset: fall / total },
+    { transform: 'translate(408px,152px)', opacity: 1, offset: (fall + ride) / total },
+    { transform: 'translate(432px,198px)', opacity: 0, offset: 1 },
+  ], { duration: total * 1000, delay: delay || 0, fill: 'both' });
+  flying.push(a);
+  a.onfinish = a.oncancel = () => { g.remove(); const k = flying.indexOf(a); if (k >= 0) flying.splice(k, 1); };
+}
+function renderRig(s, prev, show) {
+  const rig = $('#rig'), m = s && s.m, active = !!(m && m.active);
+  const beltOn = active && (m.state === 'running' || m.state === 'flushing');
+  rig.classList.toggle('belt-on', beltOn);
+  const pickL = s && show === 'form' && magOf(s, sel.sku);
+  LET.forEach((L, i) => {
+    const g = $('#rig-' + L.toLowerCase()), mine = active && m.dropper === i;
+    g.classList.toggle('sel', pickL === L);
+    g.classList.toggle('run', mine && m.state === 'running' && !m.recovery);
+    g.classList.toggle('jam', mine && m.state === 'running' && !!m.recovery);
+    g.classList.toggle('wait', mine && m.state === 'paused');
+    g.classList.toggle('bad', mine && m.state === 'fault');
+    g.classList.toggle('hold', mine && (m.state === 'moving' || m.state === 'flushing'));
+    $('.eye', g).classList.toggle('on', !!(m && m.ir[i + 1]));
+  });
+
+  // the box: one bin, or one per section with the section in use marked
+  const bays = s ? s.bays : [{ state: 'free' }], n = bays.length, gap = 4, w = (92 - gap * (n - 1)) / n, lean = Math.min(5, w / 5);
+  html($('#rig-bins'), bays.map((b, i) => {
+    const x = 420 + i * (w + gap), on = active && m.bay === i;
+    return '<g class="bin' + (on ? ' on' : b.state === 'ready' ? ' full' : '') + '"><path d="M' + x + ' 174l' + lean + ' 46h' + (w - 2 * lean) + 'l' + lean + '-46"/>' +
+      '<text x="' + (x + w / 2) + '" y="204" text-anchor="middle">' + (n === 1 ? 'Box' : i + 1) + '</text></g>';
   }).join(''));
 
-  text($('#bays-title'), oneBox(s) ? 'Output box' : 'Bays');
-  $('#bay-field').hidden = oneBox(s);
-  if (sel.bay >= s.bays.length) sel.bay = -1;
-  $$('#bay-seg button').forEach(b => { b.classList.toggle('on', +b.dataset.bay === sel.bay); b.hidden = +b.dataset.bay >= s.bays.length; });
-  $$('#jog-bays button').forEach(b => { b.hidden = +b.dataset.n >= s.bays.length; if (oneBox(s)) b.textContent = 'Box position'; else b.textContent = 'Bay ' + (+b.dataset.n + 1); });
-  const hint = sel.bay < 0 ? 'Auto uses the first empty bay.' : s.bays[sel.bay].state === 'free' ? 'Bay ' + (sel.bay + 1) + ' is empty.' : 'Bay ' + (sel.bay + 1) + ' is in use. The order will wait until it is marked as emptied.';
-  text($('#bay-hint'), hint);
-}
-const pct = (a, b) => b > 0 ? Math.max(0, Math.min(100, Math.round(a * 100 / b))) : 0;
-function renderOrderSum() {
-  if (!S) return;
-  const k = S.skus.find(x => x.id === sel.sku), qty = parseInt($('#qty').value, 10) || 0;
-  let t = k ? qty + ' × ' + k.name : 'Choose a screw';
-  if (k && k.id !== S.loaded) t += '. Needs these screws loaded first';
-  if (k && qty > k.stock) t += '. Only ' + k.stock + ' in stock';
-  text($('#order-sum'), t);
-}
-
-// ================================================================ live view
-function renderLive(s) {
-  if (!s) return;
-  const m = s.m, last = H.hist[0];
-  const show = m.active ? { id: m.orderId, sku: m.sku, target: m.target, ir1: m.ir1, ir2: m.ir2, miss: m.miss, sec: m.elapsed / 1000, bay: m.bay, note: m.note }
-    : last ? { id: last.id, sku: last.sku, target: last.qty, ir1: last.ir1, ir2: last.ir2, miss: last.miss, sec: last.seconds, bay: last.bay, note: last.note, result: last.result } : null;
-  text($('#live-title'), m.active ? 'Order #' + m.orderId : show ? 'Last order: #' + show.id : 'Live line');
-  text($('#live-sub'), show ? show.target + ' × ' + skuName(show.sku) + intoBay(s, show.bay) + (show.note ? ' · ' + show.note : '') : 'Nothing has run yet. Queue an order to see the line move.');
-  text($('#n-target'), show ? show.target : 0); text($('#n-ir1'), show ? show.ir1 : 0); text($('#n-ir2'), show ? show.ir2 : 0);
-  text($('#n-miss'), show ? show.miss : 0); text($('#n-time'), dur(show ? show.sec : 0));
-  $('#progress').style.width = (show ? pct(show.ir1, show.target) : 0) + '%';
-  const bad = show && show.result && RESULT[show.result] && RESULT[show.result][1] === 'bad';
-  $('#n-ir1').parentNode.classList.toggle('is-bad', !!bad); $('#n-ir2').parentNode.classList.toggle('is-bad', !!bad);
-
-  let v = '';
-  if (m.active && C && C.cfg.verify === 2) v = 'IR 2 sits ' + (C.cfg.d2 - C.cfg.d1) + ' pockets after IR 1, so its count runs a little behind until the strip is clear.';
-  else if (m.active && C && C.cfg.verify === 1) v = 'Only IR 1 is checking. IR 2 is switched off in the settings.';
-  else if (m.active && C) v = 'The sensors are switched off, so the counts are what the drum was told to drop.';
-  else if (show && show.result) v = { ok: 'Both sensors agree with the order. The count is correct.', mismatch: 'IR 1 and IR 2 counted different numbers. Recount by hand.', over: 'More screws went through than were ordered. Recount by hand.',
-    short: 'Fewer screws went through than were ordered. Recount by hand.', aborted: 'This order was stopped early. The box holds what the sensors counted.', unverified: 'This order ran with the sensors switched off, so nothing checked the count.' }[show.result] || '';
-  text($('#verdict'), v);
-
-  const alert = $('#live-alert');
-  alert.hidden = m.state !== 'fault'; alert.className = 'alert is-bad';
-  if (m.state === 'fault') html(alert, '<p><b>' + esc(statusLine(s)[0]) + '</b></p>');
-
-  const B = (label, a, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + a + '">' + label + '</button>';
-  let c = '';
-  if (m.state === 'fault') c = B('Resume', 'resume', 'btn-primary') + B('Stop this order', 'abort', 'btn-danger');
-  else if (m.state === 'paused') c = B('Resume', 'resume', 'btn-primary') + B('Stop this order', 'abort', 'btn-danger');
-  else if (m.active) c = B('Pause', 'pause') + B('Stop this order', 'abort', 'btn-danger');
-  else if (m.wait === 'start') c = B('Start', 'start', 'btn-primary');
-  else c = '<a class="btn btn-primary" href="#pick">New order</a>';
-  if (m.buzz) c += B('Silence the buzzer', 'mute');
-  html($('#controls'), c);
-
-  html($('#log'), LOG.slice().reverse().map(e =>
-    '<li class="l' + e.l + '"><time>' + new Date(e.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + '</time><span>' + esc(e.x) + '</span></li>').join('') ||
-    '<li><span>Nothing yet.</span></li>');
-}
-
-// The picture of the machine: magazine and drum on the left, the strip with its pockets, two IR sensors, the box.
-let lineSig = '', lineCycle = -1;
-const X0 = 110, YS = 226, END_GAP = 24, BIN = 60;
-function pitch() { return 700 / C.cfg.dEnd; }
-function renderLine(s, prev) {
-  if (!C) return;
-  const c = C.cfg, P = pitch(), host = $('#line'), nb = s.bays.length;
-  const sig = [c.dEnd, c.d1, c.d2, c.grooves, c.dropSensor, c.verify, nb].join();
-  const xEnd = X0 + c.dEnd * P, xFall = xEnd + END_GAP;
-  if (sig !== lineSig) {
-    lineSig = sig; lineCycle = -1;
-    let g = '';
-    for (let k = 0; k < c.grooves; k++) g += '<rect x="' + (X0 - 9) + '" y="' + (128 - 46) + '" width="18" height="12" rx="3" fill="#edf4ef" stroke="#121212" stroke-width="2" transform="rotate(' + (k * 360 / c.grooves) + ' ' + X0 + ' 128)"/>';
-    let v = '';
-    for (let i = 0; i <= c.dEnd; i++) v += '<path d="M' + (X0 + i * P - 11) + ' ' + YS + 'l11 9 11-9" fill="none" stroke="#121212" stroke-width="2"/>';
-    const ir = (n, d, on) => '<g class="m-ir" id="m-ir' + n + '" opacity="' + (on ? 1 : .3) + '"><text class="m-strong" x="' + (X0 + d * P) + '" y="150" text-anchor="middle">IR ' + n + '</text>' +
-      '<rect class="eye" x="' + (X0 + d * P - 14) + '" y="158" width="28" height="18" rx="2"/><path class="beam" d="M' + (X0 + d * P) + ' 176V210"/></g>';
-    let bins = '';
-    for (let i = 0; i < nb; i++) bins += '<g class="m-bin" id="m-bin' + i + '"><rect x="' + (i * BIN - 26) + '" y="272" width="52" height="56" fill="#fff" stroke="#121212" stroke-width="2"/>' +
-      '<text class="m-label" x="' + (i * BIN) + '" y="290" text-anchor="middle">' + (nb === 1 ? 'Box' : 'Bay ' + (i + 1)) + '</text><text class="m-num" id="m-binq' + i + '" x="' + (i * BIN) + '" y="318" text-anchor="middle">0</text></g>';
-    host.innerHTML = '<svg viewBox="0 0 1050 344" role="img" aria-label="The machine: magazine and drum, link strip with two IR sensors, and the box the screws fall into">' +
-      '<path d="M52 16h116l-34 60h-48z" fill="#fff" stroke="#121212" stroke-width="2"/><text class="m-strong" x="182" y="34" id="m-tray">Magazine</text><text class="m-label" x="182" y="54" id="m-stock"></text>' +
-      '<g class="m-drum" id="m-drum"><circle cx="' + X0 + '" cy="128" r="46" fill="#fff" stroke="#121212" stroke-width="2"/>' + g + '<circle cx="' + X0 + '" cy="128" r="6" fill="#121212"/></g>' +
-      '<text class="m-label" x="182" y="124">Drum, ' + c.grooves + ' grooves</text>' +
-      (c.dropSensor ? '<g class="m-ir" id="m-ir0"><rect class="eye" x="' + (X0 + 24) + '" y="184" width="22" height="14" rx="2"/><text class="m-label" x="' + (X0 + 52) + '" y="196">Drum exit sensor</text></g>' : '') +
-      '<rect x="' + (X0 - 30) + '" y="' + YS + '" width="' + (c.dEnd * P + 60) + '" height="24" rx="12" fill="#fff" stroke="#121212" stroke-width="2"/>' +
-      '<circle cx="' + (X0 - 16) + '" cy="' + (YS + 12) + '" r="6" fill="#121212"/><circle cx="' + (xEnd + 16) + '" cy="' + (YS + 12) + '" r="6" fill="#121212"/>' + v +
-      ir(1, c.d1, c.verify >= 1) + ir(2, c.d2, c.verify === 2) +
-      '<g class="m-pockets" id="m-pockets" style="--pitch:-' + P.toFixed(1) + 'px"></g>' +
-      '<path d="M' + xFall + ' ' + (YS + 6) + 'v34m-6-8 6 8 6-8" fill="none" stroke="#0b8442" stroke-width="2"/>' +
-      '<g class="m-box" id="m-box">' + bins + '</g>' +
-      '<text class="m-label" x="' + (X0 - 30) + '" y="' + (YS + 48) + '">Link strip, ' + (c.dEnd + 1) + ' pockets shown</text></svg>';
+  // every newly counted screw drops onto the belt and rides to the box
+  if (active && prev && prev.m.active && prev.m.orderId === m.orderId && m.ir1 > prev.m.ir1) {
+    const eye = $('#rig-' + (LET[m.dropper] || 'A').toLowerCase() + ' .eye');
+    eye.classList.remove('hit'); void eye.getBBox(); eye.classList.add('hit');
+    if (!calm) for (let j = 0; j < Math.min(m.ir1 - prev.m.ir1, 6); j++) dropScrew(m.dropper, j * 140);
   }
-  const m = s.m;
-  text($('#m-tray'), 'Magazine: ' + skuName(s.loaded));
-  const k = s.skus.find(x => x.id === s.loaded);
-  text($('#m-stock'), k ? k.stock + ' in stock' : 'Nothing loaded');
-  $('#m-drum').style.transform = 'rotate(' + (m.drum * 360 / c.grooves) + 'deg)';
+  if (!active) flying.slice().forEach(a => a.finish());
+  else flying.forEach(a => { if (beltOn) a.play(); else a.pause(); });
 
-  let p = '';
-  for (let i = 0; i < m.pockets.length; i++) {
-    const st = m.pockets[i], x = X0 + i * P;
-    if (st === '4') p += '<path d="M' + (x - 6) + ' ' + (YS - 10) + 'l12 8m0-8-12 8" stroke="#c0262d" stroke-width="2.5"/>';
-    else if (st !== '0') p += '<rect x="' + (x - 10) + '" y="' + (YS - 9) + '" width="20" height="10" rx="2" stroke-width="2" ' +
-      (st === '1' ? 'fill="#fff" stroke="#121212"' : st === '2' ? 'fill="#bdeccf" stroke="#17ad56"' : 'fill="#0b6b36" stroke="#0b6b36"') + '/>';
-  }
-  const pk = $('#m-pockets');
-  if (cache.get(pk) !== p) { cache.set(pk, p); pk.innerHTML = p; }
-  if (m.cycle !== lineCycle) {
-    if (lineCycle >= 0 && m.cycle > lineCycle) { pk.classList.remove('shift'); void pk.getBBox(); pk.classList.add('shift'); }
-    lineCycle = m.cycle;
-  }
-  if (prev && m.active) {
-    if (m.ir1 > prev.m.ir1) flash('#m-ir1');
-    if (m.ir2 > prev.m.ir2) flash('#m-ir2');
-    if (m.ir[0]) flash('#m-ir0');
-  }
-  // which bay sits under the end of the strip, from the servo angle
-  const ang = [c.bay0, c.bay1, c.bay2, c.bay3];
-  let f = 0;
-  for (let i = 0; i < 3; i++) if (ang[i + 1] !== ang[i]) { const t = (m.servo - ang[i]) / (ang[i + 1] - ang[i]); if (t >= 0 && (t <= 1 || i === 2)) { f = i + Math.min(t, 1); break; } }
-  $('#m-box').style.transform = 'translateX(' + (xFall - f * BIN) + 'px)';
-  s.bays.forEach((b, i) => { const q = $('#m-binq' + i); if (!q) return; text(q, b.state === 'free' ? 0 : b.qty); $('#m-bin' + i).classList.toggle('on', m.active && m.bay === i); });
+  if (s) html($('#rig-key'), magazines(s).map(x => '<li><b class="key-l">' + x.L + '</b><span>' + (x.sku ? esc(x.sku.name) + ' &middot; ' + x.sku.stock + ' left' : 'not in use') + '</span></li>').join(''));
 }
-function flash(id) { const el = $(id); if (!el) return; el.classList.remove('flash'); void el.getBBox(); el.classList.add('flash'); }
 
 // ================================================================ orders view
 function renderOrders() {
   if (!S) return;
-  const good = H.hist.filter(h => h.result === 'ok').length, judged = H.hist.filter(h => h.result !== 'aborted').length;
+  const judged = H.hist.filter(h => h.result !== 'aborted'), good = judged.filter(h => h.result === 'ok' || h.result === 'unverified').length;
   html($('#order-tiles'),
     '<div class="tile"><span>Orders finished</span><b>' + S.totals.orders + '</b></div>' +
-    '<div class="tile"><span>Screws delivered</span><b>' + S.totals.pieces + '</b></div>' +
-    '<div class="tile tile-accent"><span>Correct, of the last ' + judged + '</span><b>' + good + '</b></div>');
-  html($('#hist'), '<thead><tr><th>Order</th><th>Screw</th><th class="num">Ordered</th><th class="num">IR 1</th><th class="num">IR 2</th><th class="num">Empty grooves</th>' + (oneBox(S) ? '' : '<th class="num">Bay</th>') + '<th>Result</th><th class="num">Took</th><th>Finished</th></tr></thead><tbody>' +
+    '<div class="tile"><span>Screws picked</span><b>' + S.totals.pieces + '</b></div>' +
+    '<div class="tile tile-accent"><span>Correct counts, of the last ' + judged.length + '</span><b>' + good + '</b></div>');
+  html($('#hist'), '<thead><tr><th>Order</th><th>Screw</th><th class="num">Ordered</th><th class="num">Counted</th>' + (oneBox(S) ? '' : '<th class="num">Section</th>') + '<th>Result</th><th class="num">Took</th><th>Finished</th></tr></thead><tbody>' +
     (H.hist.map(h => {
-      const r = RESULT[h.result] || RESULT.ok, off = h.ir1 !== h.qty || (h.result === 'mismatch');
-      return '<tr><td class="strong">#' + h.id + '</td><td>' + esc(skuName(h.sku)) + (h.note ? '<small>' + esc(h.note) + '</small>' : '') + '</td><td class="num">' + h.qty + '</td>' +
-        '<td class="num' + (off ? ' diff' : '') + '">' + h.ir1 + '</td><td class="num' + (h.ir2 !== h.ir1 ? ' diff' : '') + '">' + h.ir2 + '</td><td class="num">' + h.miss + '</td>' + (oneBox(S) ? '' : '<td class="num">' + (h.bay + 1) + '</td>') +
+      const r = RESULT[h.result] || RESULT.ok;
+      return '<tr><td class="strong">#' + h.id + '</td><td>' + esc(skuName(h.sku)) + '</td><td class="num">' + h.qty + '</td>' +
+        '<td class="num strong' + (h.ir1 !== h.qty ? ' diff' : '') + '">' + h.ir1 + '</td>' + (oneBox(S) ? '' : '<td class="num">' + (h.bay + 1) + '</td>') +
         '<td><span class="tag tag-' + r[1] + '">' + r[0] + '</span></td><td class="num">' + dur(h.seconds) + '</td><td>' + (clock(h.epoch) || 'Clock not set') + '</td></tr>';
-    }).join('') || '<tr><td colspan="10">No orders have finished yet.</td></tr>') + '</tbody>');
+    }).join('') || '<tr><td colspan="8">No orders have finished yet.</td></tr>') + '</tbody>');
 }
 
-// ================================================================ inventory view
-function renderInventory() {
+// ================================================================ stock view
+function stockTag(k) {
+  return k.stock <= 0 ? '<span class="tag tag-bad">Empty</span>' : k.stock <= k.reorder ? '<span class="tag tag-warn">Low</span>' : '<span class="tag tag-good">In stock</span>';
+}
+function renderStock() {
   if (!S) return;
-  html($('#stock'), '<thead><tr><th>Screw</th><th class="num">In stock</th><th class="num">Reorder at</th><th class="num">Picked so far</th><th>Status</th><th>Change</th></tr></thead><tbody>' +
-    S.skus.map(k => {
-      const st = k.stock <= 0 ? '<span class="tag tag-bad">Out of stock</span>' : k.stock <= k.reorder ? '<span class="tag tag-warn">Low</span>' : '<span class="tag tag-good">In stock</span>';
-      const id = esc(k.id);
-      return '<tr><td class="strong">' + esc(k.name) + '<small>' + id + '</small></td><td class="num strong">' + k.stock + '</td><td class="num">' + k.reorder + '</td><td class="num">' + k.picked + '</td>' +
-        '<td>' + st + (k.id === S.loaded ? ' <span class="tag tag-tray">In the magazine</span>' : '') + '</td>' +
-        '<td><div class="acts"><button class="link" data-refill="' + id + '">Refill</button><button class="link" data-count="' + id + '">Recount</button>' +
-        (k.id === S.loaded ? '' : '<button class="link" data-load="' + id + '">Load into magazine</button>') +
-        '<button class="link" data-edit="' + id + '">Edit</button><button class="link" data-del="' + id + '">Delete</button></div></td></tr>';
-    }).join('') + '</tbody>');
+  const mags = magazines(S), used = mags.filter(x => x.sku).map(x => x.sku.id);
+  html($('#stock-cards'), mags.map(x => {
+    if (!x.sku) return '<div class="panel stock-card"><p class="eyebrow">Magazine ' + x.L + '</p><p>Not in use. Choose a screw for it under Machine, Settings.</p></div>';
+    const k = x.sku, id = esc(k.id);
+    return '<div class="panel stock-card"><div class="stock-top"><span class="mag-l">' + x.L + '</span><div><p class="eyebrow">Magazine ' + x.L + '</p><h2>' + esc(k.name) + '</h2></div>' + stockTag(k) + '</div>' +
+      '<p class="stock-n">' + k.stock + '<span> in stock</span></p>' +
+      '<p class="hint">Warns at ' + k.reorder + ' &middot; ' + k.picked + ' picked so far</p>' +
+      '<div class="btn-row"><button class="btn btn-primary btn-small" type="button" data-refill="' + id + '">Add screws</button>' +
+      '<button class="btn btn-small" type="button" data-setstock="' + id + '">Set the count</button>' +
+      '<button class="btn btn-small" type="button" data-edit="' + id + '">Rename</button></div></div>';
+  }).join(''));
+  const other = S.skus.filter(k => used.indexOf(k.id) < 0);
+  html($('#stock-other'), other.length ? '<h2 class="sec">Not in a magazine</h2><div class="table-box"><table class="table"><thead><tr><th>Screw</th><th class="num">In stock</th><th>Change</th></tr></thead><tbody>' +
+    other.map(k => '<tr><td class="strong">' + esc(k.name) + '</td><td class="num">' + k.stock + '</td><td><div class="acts"><button class="link" type="button" data-setstock="' + esc(k.id) + '">Set the count</button><button class="link" type="button" data-edit="' + esc(k.id) + '">Rename</button></div></td></tr>').join('') +
+    '</tbody></table></div>' : '');
   html($('#moves'), '<thead><tr><th>When</th><th>Screw</th><th class="num">Change</th><th class="num">Stock after</th><th>Why</th></tr></thead><tbody>' +
     (H.moves.map(v => '<tr><td>' + (clock(v.epoch) || 'Clock not set') + '</td><td>' + esc(skuName(v.sku)) + '</td><td class="num strong">' + (v.delta > 0 ? '+' : '') + v.delta + '</td><td class="num">' + v.after + '</td><td>' + esc(v.reason) + '</td></tr>').join('') ||
       '<tr><td colspan="5">No stock changes yet.</td></tr>') + '</tbody>');
@@ -446,53 +455,60 @@ function renderInventory() {
 
 // ================================================================ machine view
 const YN = { 0: 'No', 1: 'Yes' }, DIR = { 1: 'Forward', '-1': 'Reversed' };
+// [title, [[setting, label, hint, choices]]]. choices 'sku' lists the screws.
 const CFG = [
-  ['Motors', [
-    ['drumSteps', 'Drum: steps per turn', '4096 for a 28BYJ-48 in half-step'], ['grooves', 'Grooves on the drum'],
-    ['drumRpm10', 'Drum speed', 'In tenths of rpm: 100 is 10 turns a minute'], ['drumDir', 'Drum direction', '', DIR],
-    ['stripSteps', 'Strip: steps per turn'], ['teeth', 'Sprocket teeth', 'Pockets moved per turn'],
-    ['stripRpm10', 'Strip speed', 'In tenths of rpm'], ['stripDir', 'Strip direction', '', DIR],
-    ['fast', 'Drop while the strip moves', 'Quicker, a little less forgiving', YN], ['hold', 'Keep motors powered when idle', 'Holds position, warms the motors', YN],
-  ]],
-  ['Sensors', [
-    ['verify', 'Checking', '', { 2: 'IR 1 and IR 2', 1: 'IR 1 only', 0: 'Off, trust the drum' }],
-    ['retry', 'Empty grooves before stopping', 'In a row'],
-    ['d1', 'IR 1 position', 'Pockets from the drum'], ['d2', 'IR 2 position', 'Pockets from the drum'],
-    ['dEnd', 'End of the strip', 'Pockets from the drum to the drop'], ['irLow', 'Sensor output on a screw', '', { 1: 'Low (most modules)', 0: 'High' }],
-    ['dropSensor', 'Third sensor at the drum exit', '', { 0: 'Not fitted', 1: 'Fitted' }], ['dropWaitMs', 'Wait at the drum exit', 'Milliseconds'],
-  ]],
-  ['Box', [
-    ['bayCount', 'Boxes to fill', '', { 1: 'One box', 2: '2 bays on the servo', 3: '3 bays on the servo', 4: '4 bays on the servo' }],
-    ['bay0', 'Bay 1 angle (the single box)', 'Degrees'], ['bay1', 'Bay 2 angle', 'Degrees'], ['bay2', 'Bay 3 angle', 'Degrees'], ['bay3', 'Bay 4 angle', 'Degrees'],
-    ['servoMinUs', 'Servo pulse at 0°', 'Microseconds'], ['servoMaxUs', 'Servo pulse at 180°', 'Microseconds'], ['settleMs', 'Wait after the box turns', 'Milliseconds'],
-  ]],
-  ['Behaviour', [
-    ['autostart', 'Start orders', '', { 1: 'As soon as they are queued', 0: 'When Start is pressed' }], ['buzzer', 'Buzzer', '', { 1: 'On', 0: 'Off' }],
-  ]],
+  ['Magazines', [['magazineA', 'Magazine A holds', '', 'sku'], ['magazineB', 'Magazine B holds', '', 'sku']]],
+  ['Dropper A (motor M1)', [['drumRpm10', 'Speed', 'In tenths of a turn per minute: 100 is 10 rpm'], ['drumDir', 'Direction', '', DIR], ['drumSteps', 'Steps per turn', '4096 for a 28BYJ-48']]],
+  ['Dropper B (motor M2)', [['stripRpm10', 'Speed', 'In tenths of a turn per minute'], ['stripDir', 'Direction', '', DIR], ['stripSteps', 'Steps per turn']]],
+  ['Belt (motor M3)', [['beltRpm10', 'Speed', 'In tenths of a turn per minute'], ['beltDir', 'Direction', '', DIR], ['beltSteps', 'Steps per turn'],
+    ['transportAMs', 'Keep running after the last screw from A', 'Milliseconds. Long enough for a screw to ride from A to the box'],
+    ['transportBMs', 'Keep running after the last screw from B', 'Milliseconds']]],
+  ['Exit sensors', [['irLow', 'Sensor A output is LOW when it sees a screw', '', YN], ['irBLow', 'Sensor B output is LOW when it sees a screw', '', YN],
+    ['sensorActiveMs', 'Count a screw after it is seen for', 'Milliseconds'], ['sensorClearMs', 'Ready for the next after clear for', 'Milliseconds']]],
+  ['Stuck screws', [['noFlowMs', 'Try to free a screw after no count for', 'Milliseconds'], ['jamShakes', 'Back-and-forward shakes in one try'], ['jamBackSteps', 'Steps backward'], ['jamForwardSteps', 'Steps forward again'],
+    ['jamRpm10', 'Speed while freeing', 'In tenths of a turn per minute'], ['jamSettleMs', 'Pause between back and forward', 'Milliseconds']]],
+  ['Sorting box (servo)', [['bayCount', 'Sections in use', '1 is a single box that does not turn'], ['bay0', 'Section 1 angle'], ['bay1', 'Section 2 angle'], ['bay2', 'Section 3 angle'], ['bay3', 'Section 4 angle'],
+    ['settleMs', 'Time to reach a section', 'Milliseconds'], ['servoMinUs', 'Pulse at 0 degrees', 'Microseconds'], ['servoMaxUs', 'Pulse at 180 degrees', 'Microseconds']]],
 ];
 function renderConfig() {
-  if (!C) return;
-  $('#cfg').innerHTML = CFG.map(g => '<div class="panel"><h3>' + g[0] + '</h3><div class="cfg-grid">' + g[1].map(f => {
+  if (!C || !S) return;
+  const open = $$('#cfg details').map(d => d.open);
+  $('#cfg').innerHTML = CFG.map((g, gi) => '<details class="cfg-group"' + (open.length ? (open[gi] ? ' open' : '') : gi === 0 ? ' open' : '') + '><summary>' + g[0] + '</summary><div class="cfg-grid">' + g[1].map(f => {
     const key = f[0], val = C.cfg[key], lim = C.limits[key] || [0, 0, 0];
-    const input = f[3]
-      ? '<select id="cfg-' + key + '" data-key="' + key + '">' + Object.keys(f[3]).map(o => '<option value="' + o + '"' + (String(val) === o ? ' selected' : '') + '>' + esc(f[3][o]) + '</option>').join('') + '</select>'
+    if (val === undefined) return '';
+    const choices = f[3] === 'sku' ? Object.assign({ 0: 'Nothing' }, ...S.skus.map((k, i) => ({ [i + 1]: k.name }))) : f[3];
+    const input = choices
+      ? '<select id="cfg-' + key + '" data-key="' + key + '">' + Object.keys(choices).map(o => '<option value="' + o + '"' + (String(val) === o ? ' selected' : '') + '>' + esc(choices[o]) + '</option>').join('') + '</select>'
       : '<input id="cfg-' + key + '" data-key="' + key + '" type="number" inputmode="numeric" min="' + lim[0] + '" max="' + lim[1] + '" value="' + val + '">';
-    return '<label class="field" for="cfg-' + key + '">' + esc(f[1]) + input + '<small>' + esc(f[2] || '') + (f[3] ? '' : (f[2] ? '. ' : '') + lim[0] + ' to ' + lim[1]) + '</small></label>';
-  }).join('') + '</div></div>').join('');
+    return '<label class="field" for="cfg-' + key + '">' + esc(f[1]) + input + '<small>' + esc(f[2] || '') + (choices ? '' : (f[2] ? '. ' : '') + lim[0] + ' to ' + lim[1]) + '</small></label>';
+  }).join('') + '</div></details>').join('');
+  const n = C.cfg.bayCount || 1;
+  html($('#servo-bays'), [C.cfg.bay0, C.cfg.bay1, C.cfg.bay2, C.cfg.bay3].slice(0, n).map((deg, i) =>
+    '<button class="btn btn-small" type="button" data-jog="servodeg" data-n="' + deg + '">' + (n === 1 ? 'Box position' : 'Section ' + (i + 1)) + ' &middot; ' + deg + '&deg;</button>').join(''));
 }
 let wifiFor = '';
 function renderMachine(s) {
   const up = Math.floor(s.up / 1000);
-  const where = { board: 'on the board', laptop: 'in the laptop simulator', demo: 'as a demo in your browser' }[T.mode] || '';
+  const where = T.mode === 'laptop' ? 'in the laptop simulator' : 'on the board';
   text($('#about'), 'Firmware ' + s.fw + ', running ' + where + ' for ' + (up >= 3600 ? Math.floor(up / 3600) + ' h ' : '') + Math.floor(up % 3600 / 60) + ' min.');
-  text($('#foot-fw'), 'Firmware ' + s.fw + (T.mode === 'demo' ? ' · demo' : T.mode === 'laptop' ? ' · simulator' : ''));
-  text($('#conn-long'), T.mode === 'board' ? 'Connected to the board' + (T.base ? ' at ' + T.base : ' that served this page') + '.'
-    : T.mode === 'laptop' ? 'Connected to the laptop simulator. It runs the same firmware logic as the board, with a pretend machine.'
-    : 'This is the demo. The firmware logic runs inside this page with a pretend machine, so nothing real moves.');
+  text($('#foot-fw'), 'Firmware ' + s.fw + (T.mode === 'laptop' ? ' · simulator' : ''));
+  text($('#conn-long'), T.mode === 'laptop' ? 'Connected to the laptop simulator. It runs the same firmware logic as the board, with a pretend machine.'
+    : 'Connected to the board' + (T.base ? ' at ' + T.base : ' that served this page') + '.');
+  const run = s.m.run || [0, 0, 0];
+  $$('#test [data-run]').forEach(b => {
+    const on = run[+b.dataset.run[1] - 1] === +b.dataset.dir;
+    b.classList.toggle('btn-primary', on);
+    text(b, on ? 'Stop' : +b.dataset.dir < 0 ? '\u25C0 Run back' : 'Run forward \u25B6');
+  });
+  $('#lamp-a').classList.toggle('on', !!s.m.ir[1]); $('#lamp-b').classList.toggle('on', !!s.m.ir[2]);
+  text($('#lamp-a span'), s.m.ir[1] ? 'Sensor A sees something' : 'Sensor A is clear');
+  text($('#lamp-b span'), s.m.ir[2] ? 'Sensor B sees something' : 'Sensor B is clear');
+  html($('#log'), LOG.slice().reverse().map(e =>
+    '<li class="l' + e.l + '"><time>' + new Date(e.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + '</time><span>' + esc(e.x) + '</span></li>').join('') ||
+    '<li><span>Nothing yet.</span></li>');
   if (T.mode + T.base !== wifiFor) {
     wifiFor = T.mode + T.base;
-    const form = $('#wifi-form');
-    form.hidden = T.mode !== 'board';
+    $('#wifi-form').hidden = T.mode !== 'board';
     if (T.mode !== 'board') text($('#wifi-now'), 'Wi-Fi is set on the board itself. Connect to a board to change it.');
     else api('GET', '/api/wifi').then(w => {
       text($('#wifi-now'), 'The board always offers its own network, ' + w.ap + ' (' + w.apIp + '). ' + (w.connected ? 'It has also joined ' + w.ssid + ' as ' + w.ip + '.' : w.ssid ? 'It is trying to join ' + w.ssid + '.' : 'It has not joined another network.'));
@@ -501,23 +517,23 @@ function renderMachine(s) {
   }
 }
 
-// ================================================================ test bench (pretend machines only)
+// ================================================================ test bench (laptop simulator only)
 async function benchLoad() {
-  if ($('#bench').hidden || !S) return;
+  if ($('#bench').hidden || !S || T.mode !== 'laptop') return;
   try {
     const b = await api('GET', '/api/sim');
-    text($('#bench-tray'), b.tray + ' screws are really in the magazine.');
+    text($('#bench-tray'), screws(b.tray) + ' really in magazine A.');
     for (const [id, v] of [['miss', b.missRate], ['ir1', b.ir1Blind], ['ir2', b.ir2Blind]]) {
       const el = $('#bench-' + id);
       if (document.activeElement !== el) el.value = v;
       text($('#bench-' + id + '-o'), el.value + '%');
     }
     $$('#bench-speed button').forEach(x => x.classList.toggle('on', +x.dataset.s === b.speed));
-    html($('#bench-truth'), '<thead><tr><th>' + (oneBox(S) ? 'Box' : 'Bay') + '</th><th class="num">Really in it</th><th class="num">PickMate says</th></tr></thead><tbody>' +
-      S.bays.map((y, i) => { const says = y.state === 'free' ? 0 : y.qty, wrong = y.state === 'ready' && says !== b.box[i];
-        return '<tr><td>' + (oneBox(S) ? 'Box' : 'Bay ' + (i + 1)) + '</td><td class="num">' + b.box[i] + '</td><td class="num' + (wrong ? ' diff' : '') + '">' + says + '</td></tr>'; }).join('') +
+    html($('#bench-truth'), '<thead><tr><th>' + (oneBox(S) ? 'Box' : 'Section') + '</th><th class="num">Really in it</th><th class="num">PickMate says</th></tr></thead><tbody>' +
+      S.bays.map((y, i) => { const says = y.state === 'free' ? 0 : y.state === 'filling' ? S.m.ir1 : y.qty, wrong = y.state === 'ready' && says !== b.box[i];
+        return '<tr><td>' + (oneBox(S) ? 'Box' : 'Section ' + (i + 1)) + '</td><td class="num">' + b.box[i] + '</td><td class="num' + (wrong ? ' diff' : '') + '">' + says + '</td></tr>'; }).join('') +
       (b.lost ? '<tr><td colspan="2">Fell while the box was turning</td><td class="num diff">' + b.lost + '</td></tr>' : '') + '</tbody>');
-  } catch (e) { /* drawer just stays as it was */ }
+  } catch (e) { /* the drawer just stays as it was */ }
 }
 async function benchSet(body) { try { await api('POST', '/api/sim', body); } catch (e) { toast(e.message, true); } benchLoad(); }
 
@@ -529,12 +545,12 @@ function dialog(o) {
   $('#modal-fields').innerHTML = (o.fields || []).map(f => f.type === 'area'
     ? '<textarea id="m-' + f.id + '" readonly>' + esc(f.value) + '</textarea>'
     : '<label class="field" for="m-' + f.id + '">' + esc(f.label) + '<input id="m-' + f.id + '" type="' + (f.type || 'text') + '"' + (f.type === 'number' ? ' inputmode="numeric" min="' + (f.min || 0) + '" max="' + (f.max || 1000000) + '"' : ' maxlength="' + (f.max || 31) + '"') +
-      ' value="' + esc(f.value == null ? '' : f.value) + '"' + (f.readonly ? ' readonly' : '') + '>' + (f.hint ? '<small>' + esc(f.hint) + '</small>' : '') + '</label>').join('');
+      ' value="' + esc(f.value == null ? '' : f.value) + '">' + (f.hint ? '<small>' + esc(f.hint) + '</small>' : '') + '</label>').join('');
   const ok = $('#modal-ok');
   ok.textContent = o.ok || 'OK'; ok.className = 'btn ' + (o.danger ? 'btn-danger' : 'btn-primary');
   $('#modal-cancel').hidden = !!o.only;
   $('#modal').hidden = false;
-  const first = $('#modal-fields input:not([readonly]), #modal-fields textarea') || ok;
+  const first = $('#modal-fields input, #modal-fields textarea') || ok;
   first.focus(); if (first.select) first.select();
   return new Promise(res => { modalDone = v => { $('#modal').hidden = true; modalDone = null; res(v); }; });
 }
@@ -546,96 +562,108 @@ function toast(msg, bad) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 5000 : 2600);
 }
 
+// ================================================================ what the buttons do
+async function setStock(id, title, okLabel, least) {
+  const k = S && S.skus.find(x => x.id === id);
+  if (!k) return false;
+  const L = magOf(S, id), place = L ? 'magazine ' + L : 'stock';
+  const v = await dialog({ title: title || 'How many are in ' + place + '?', text: 'Count the ' + k.name + ' screws in ' + place + ' and enter the number.',
+    fields: [{ id: 'n', label: 'In ' + place + ' now', type: 'number', value: Math.max(k.stock, least || 0), min: 0 }], ok: okLabel || 'Save the count' });
+  if (!v || !(v.n >= 0)) return false;
+  return !!(await act('/api/stock', { sku: id, set: v.n, reason: 'Stock count' }, 'Stock updated'));
+}
+let sending = false;
+async function startOrder() {
+  if (!S || sending || S.m.active || S.queue.length) return;
+  const pick = chosen(S), qty = parseInt($('#qty').value, 10);
+  if (!pick) { toast('Choose a screw first', true); return; }
+  if (!(qty >= 1 && qty <= 999)) { toast('Type a number from 1 to 999', true); $('#qty').focus(); return; }
+  const blocked = S.m.ir[1] ? 'A' : S.m.ir[2] ? 'B' : '';
+  if (blocked) { toast('Something is in front of sensor ' + blocked + '. Clear it first.', true); return; }
+  sending = true;
+  try {
+    if (pick.sku.stock < qty) {
+      const ok = await setStock(pick.sku.id, 'How many are in magazine ' + pick.L + '?', 'Save and start', qty);
+      const now = S.skus.find(x => x.id === pick.sku.id);
+      if (!ok) return;
+      if (!now || now.stock < qty) { toast('That is fewer than the ' + qty + ' you asked for', true); return; }
+    }
+    store.set('pm.sku', pick.sku.id); store.set('pm.qty', String(qty));
+    startingAt = Date.now();                // from here the form shows "Starting" until the machine picks the order up
+    const r = await act('/api/order', { sku: pick.sku.id, qty, bay: sel.bay, note: '' });
+    if (!r) { startingAt = 0; render(S); return; }
+    startingAt = Date.now();
+    await act('/api/control', { action: 'start' });
+  } finally { sending = false; }
+}
+async function stopOrder() {
+  if (!S) return;
+  if (S.m.state !== 'fault' && !(await dialog({ title: 'Stop this order?', text: 'Every motor stops. The screws already counted stay in the box.', ok: 'Stop the order', danger: true }))) return;
+  act('/api/control', { action: 'abort' });
+}
+
 // ================================================================ drawing everything
 function render(prev) {
   renderChrome();
-  renderPick(S);
-  renderLive(S);
-  if (!$('#v-live').hidden) renderLine(S, prev);
+  renderPick(S, prev);
+  if (!S) return;
   renderOrders();
-  renderInventory();
+  renderStock();
   renderMachine(S);
   benchLoad();
 }
 
-const VIEWS = ['pick', 'live', 'orders', 'inventory', 'machine'];
+const VIEWS = ['pick', 'orders', 'stock', 'machine'], OLD = { live: 'pick', inventory: 'stock' };
 function route() {
-  const name = VIEWS.indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'pick';
-  for (const v of VIEWS) $('#v-' + v).hidden = v !== name;
-  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === name));
-  if (name === 'live' && S) { lineCycle = -1; renderLine(S); }
+  const h = location.hash.slice(1);
+  view = VIEWS.indexOf(h) >= 0 ? h : OLD[h] || 'pick';
+  for (const v of VIEWS) $('#v-' + v).hidden = v !== view;
+  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === view));
+  renderChrome();
   window.scrollTo(0, 0);
 }
 
-// ================================================================ clicks and forms
 function wire() {
   window.addEventListener('hashchange', route);
   route();
-  barTimer = setInterval(() => showBar(1), 7000);
-  $('#bar1-prev').onclick = () => { showBar(-1); clearInterval(barTimer); };
-  $('#bar1-next').onclick = () => { showBar(1); clearInterval(barTimer); };
-
-  // links to a spot inside the Pick view must not change the address (only view names live in the hash)
-  document.addEventListener('click', e => {
-    const a = e.target.closest('a[href="#order-form"], a[href="#queue-panel"]');
-    if (!a) return;
-    e.preventDefault();
-    if ($('#v-pick').hidden) { location.hash = 'pick'; route(); }
-    $(a.getAttribute('href')).scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
 
   document.addEventListener('click', async e => {
     const b = e.target.closest('button, a.btn');
     if (!b || !S) return;
     const d = b.dataset;
-    if (d.sku) { sel.sku = d.sku; renderPick(S); }
-    else if (d.bay !== undefined) { sel.bay = +d.bay; renderPick(S); }
-    else if (d.q) { $('#qty').value = d.q; renderOrderSum(); }
-    else if (d.act === 'abort') {
-      if (await dialog({ title: 'Stop this order?', text: 'The drum stops now. The strip carries what is already on it into the box, and the order is marked as stopped early.', ok: 'Stop this order', danger: true })) act('/api/control', { action: 'abort' });
-    }
+    if (d.sku) { sel.sku = d.sku; store.set('pm.sku', d.sku); render(S); }
+    else if (d.bay !== undefined) { sel.bay = +d.bay; render(S); }
+    else if (d.q) { $('#qty').value = d.q; renderGo(S); }
+    else if (d.act === 'abort') stopOrder();
     else if (d.act) act('/api/control', { action: d.act });
     else if (d.cancel) act('/api/order/cancel', { id: +d.cancel }, 'Order #' + d.cancel + ' removed');
-    else if (d.clear !== undefined) act('/api/bay/clear', { bay: +d.clear }, oneBox(S) ? 'Box marked as emptied' : +d.clear < 0 ? 'All bays marked as emptied' : 'Bay ' + (+d.clear + 1) + ' marked as emptied');
-    else if (d.load) act('/api/load', { sku: d.load }, 'The magazine now holds ' + skuName(d.load));
-    else if (d.jog) act('/api/jog', { axis: d.jog, n: +d.n });
-    else if (d.refill) {
-      const v = await dialog({ title: 'Refill ' + skuName(d.refill), fields: [{ id: 'n', label: 'Screws added', type: 'number', value: 100, min: 1 }], ok: 'Add to stock' });
-      if (v && v.n > 0) act('/api/stock', { sku: d.refill, delta: v.n, reason: 'Refill' }, 'Stock updated');
+    else if (d.clear !== undefined) act('/api/bay/clear', { bay: +d.clear }, oneBox(S) ? 'Ready for the next order' : +d.clear < 0 ? 'All sections marked as emptied' : 'Section ' + (+d.clear + 1) + ' marked as emptied');
+    else if (d.run) {             // keep this motor turning, or stop it if it already turns that way
+      const now = (S.m.run || [])[+d.run[1] - 1] || 0;
+      act('/api/jog', { axis: d.run + 'run', n: now === +d.dir ? 0 : +d.dir });
     }
-    else if (d.count) {
-      const k = S.skus.find(x => x.id === d.count);
-      const v = await dialog({ title: 'Recount ' + skuName(d.count), text: 'Enter how many are really there.', fields: [{ id: 'n', label: 'In stock now', type: 'number', value: k ? k.stock : 0 }], ok: 'Save the count' });
-      if (v && v.n >= 0) act('/api/stock', { sku: d.count, set: v.n, reason: 'Stock count' }, 'Stock updated');
+    else if (d.jog) act('/api/jog', { axis: d.jog, n: +d.n });
+    else if (d.setstock) setStock(d.setstock);
+    else if (d.refill) {
+      const v = await dialog({ title: 'Add ' + skuName(d.refill), fields: [{ id: 'n', label: 'Screws added', type: 'number', value: 50, min: 1 }], ok: 'Add to stock' });
+      if (v && v.n > 0) act('/api/stock', { sku: d.refill, delta: v.n, reason: 'Refill' }, 'Stock updated');
     }
     else if (d.edit) {
       const k = S.skus.find(x => x.id === d.edit);
-      const v = await dialog({ title: 'Edit ' + k.name, fields: [{ id: 'name', label: 'Name', value: k.name, max: 31 }, { id: 'reorder', label: 'Warn when stock falls to', type: 'number', value: k.reorder }], ok: 'Save' });
-      if (v) act('/api/sku', { id: k.id, name: v.name, reorder: v.reorder || 0 }, 'Saved');
-    }
-    else if (d.del) {
-      if (await dialog({ title: 'Delete ' + skuName(d.del) + '?', text: 'Its stock figure goes too. Finished orders keep their record.', ok: 'Delete', danger: true })) act('/api/sku/delete', { id: d.del }, 'Deleted');
+      if (!k) return;
+      const v = await dialog({ title: 'Rename ' + k.name, fields: [{ id: 'name', label: 'Name', value: k.name, max: 31 }, { id: 'reorder', label: 'Warn when stock falls to', type: 'number', value: k.reorder }], ok: 'Save' });
+      if (v && v.name) act('/api/sku', { id: k.id, name: v.name, reorder: v.reorder || 0 }, 'Saved');
     }
   });
 
-  $('#qty-minus').onclick = () => { const q = $('#qty'); q.value = Math.max(1, (parseInt(q.value, 10) || 1) - 1); renderOrderSum(); };
-  $('#qty-plus').onclick = () => { const q = $('#qty'); q.value = Math.min(999, (parseInt(q.value, 10) || 0) + 1); renderOrderSum(); };
-  $('#qty').addEventListener('input', renderOrderSum);
-  $('#order-form').addEventListener('submit', async e => {
-    e.preventDefault();
-    const qty = parseInt($('#qty').value, 10);
-    if (!(qty >= 1 && qty <= 999)) { toast('Quantity must be between 1 and 999', true); $('#qty').focus(); return; }
-    const r = await act('/api/order', { sku: sel.sku, qty, bay: sel.bay, note: $('#note').value.trim() });
-    if (r) { toast('Order #' + r.id + ' added to the queue'); $('#note').value = ''; }
-  });
-
-  $('#sku-add').onclick = async () => {
-    const v = await dialog({ title: 'Add a screw', fields: [
-      { id: 'name', label: 'Name', value: '', max: 31, hint: 'For example: M3 × 8 Socket Head' },
-      { id: 'id', label: 'Short code', value: '', max: 15, hint: 'Letters, numbers, - _ . only. For example: M3x8-SHCS' },
-      { id: 'stock', label: 'In stock now', type: 'number', value: 0 }, { id: 'reorder', label: 'Warn when stock falls to', type: 'number', value: 20 }], ok: 'Add' });
-    if (v) act('/api/sku', { id: v.id, name: v.name, stock: v.stock || 0, reorder: v.reorder || 0 }, 'Added');
-  };
+  const qty = $('#qty');
+  const savedQty = parseInt(store.get('pm.qty'), 10);
+  if (savedQty >= 1 && savedQty <= 999) qty.value = savedQty;
+  $('#qty-minus').onclick = () => { qty.value = Math.max(1, (parseInt(qty.value, 10) || 1) - 1); if (S) renderGo(S); };
+  $('#qty-plus').onclick = () => { qty.value = Math.min(999, (parseInt(qty.value, 10) || 0) + 1); if (S) renderGo(S); };
+  qty.addEventListener('input', () => { if (S) renderGo(S); });
+  $('#st-form').addEventListener('submit', e => { e.preventDefault(); startOrder(); });
+  $('#off-form').addEventListener('submit', e => { e.preventDefault(); connectTo($('#off-base').value); });
 
   $('#csv-copy').onclick = async () => {
     let csv;
@@ -643,6 +671,13 @@ function wire() {
     try { await navigator.clipboard.writeText(csv); toast('Copied. Paste it into a spreadsheet.'); }
     catch (e) { dialog({ title: 'Orders as CSV', text: 'Select all of it and copy.', fields: [{ id: 'csv', type: 'area', value: csv }], ok: 'Done', only: true }); }
   };
+
+  $('#servo-go').onclick = () => {
+    const n = parseInt($('#servo-deg').value, 10);
+    if (!(n >= 0 && n <= 180)) { toast('The angle must be 0 to 180', true); return; }
+    if (S) act('/api/jog', { axis: 'servodeg', n });
+  };
+  $('#stop-all').onclick = () => { if (!S) return; if (S.m.active) stopOrder(); else act('/api/control', { action: 'stop' }, 'All motors stopped'); };
 
   $('#cfg-form').addEventListener('submit', e => {
     e.preventDefault();
@@ -656,22 +691,8 @@ function wire() {
     if (await dialog({ title: 'Back to factory settings?', text: 'Every motor, sensor and box setting returns to its default. Stock and finished orders are kept.', ok: 'Reset the settings', danger: true })) act('/api/config/reset', {}, 'Settings reset');
   };
 
-  $('#conn-go').onclick = async () => {
-    let base = $('#base').value.trim().replace(/\/+$/, '');
-    if (base && !/^https?:\/\//.test(base)) base = 'http://' + base;
-    const info = await probe(base);
-    if (!info) { toast('No PickMate answered at ' + (base || 'this address') + '. Check the Wi-Fi and the address.', true); return; }
-    store.set('pm.base', base || null); store.set('pm.mode', null);
-    await useBoard(base, info);
-    toast(info.sim ? 'Connected to the simulator' : 'Connected to the board');
-  };
-  $('#conn-demo').onclick = async () => {
-    const err = await useDemo('');
-    if (err) { Demo.stop(); toast('The demo is not stored on the board. Open the web app from a laptop to use it.', true); return; }
-    store.set('pm.mode', 'demo'); toast('Now showing the demo');
-  };
+  $('#conn-go').onclick = () => connectTo($('#base').value);
   $('#base').value = store.get('pm.base') || '';
-
   $('#wifi-form').addEventListener('submit', async e => {
     e.preventDefault();
     const ssid = $('#wifi-ssid').value.trim();
@@ -703,6 +724,6 @@ function wire() {
 }
 
 wire();
-renderChrome();
-boot();
+render(null);
+search();
 })();

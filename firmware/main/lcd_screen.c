@@ -49,12 +49,49 @@ static int text(const lcd_font_t *f, int x, int y, const char *s, rgb_t fg, rgb_
 static void text_right(const lcd_font_t *f, int right, int y, const char *s, rgb_t fg, rgb_t bg) { text(f, right - width(f, s), y, s, fg, bg); }
 static void text_centre(const lcd_font_t *f, int y, const char *s, rgb_t fg, rgb_t bg) { text(f, (LCD_W - width(f, s)) / 2, y, s, fg, bg); }
 
+/** @brief Draw the fixed commissioning frame in RGB565, high byte first. */
+void lcd_screen_diagnostic(uint8_t *fb) {
+    const rgb_t red = { 255, 0, 0 }, green = { 0, 255, 0 };
+    const rgb_t blue = { 0, 0, 255 }, yellow = { 255, 255, 0 };
+    FB = fb;
+    fill(0, 0, LCD_W, LCD_H, BLACK);
+    fill(0, 0, LCD_W, 1, WHITE);
+    fill(0, LCD_H - 1, LCD_W, 1, WHITE);
+    fill(0, 0, 1, LCD_H, WHITE);
+    fill(LCD_W - 1, 0, 1, LCD_H, WHITE);
+    fill(1, 1, 8, 8, red);
+    fill(LCD_W - 9, 1, 8, 8, green);
+    fill(1, LCD_H - 9, 8, 8, blue);
+    fill(LCD_W - 9, LCD_H - 9, 8, 8, yellow);
+    // Unequal axis marks expose wrapping and transposed addressing in a photo.
+    for (int x = 10; x < LCD_W - 10; x += 10)
+        fill(x, LCD_H / 2 - 2, 1, 5, GREY);
+    for (int y = 10; y < LCD_H - 10; y += 10)
+        fill(LCD_W / 2 - 2, y, 5, 1, GREY);
+    text_centre(&FONT_SMALL, 3, "TOP  X ->", WHITE, BLACK);
+    text_centre(&FONT_SMALL, 21, "LCD TEST 1", WHITE, BLACK);
+    text_centre(&FONT_SMALL, 46, "160 x 80", WHITE, BLACK);
+    text_centre(&FONT_SMALL, 62, "BOTTOM  Y v", WHITE, BLACK);
+}
+
 void lcd_screen_draw(uint8_t *fb, const lcd_view_t *v) {
     static const char *RESULT[] = { "OK", "MISMATCH", "TOO MANY", "TOO FEW", "STOPPED", "UNCHECKED" };
     const pm_status_t *s = &v->st;
     char a[40];
     FB = fb;
     fill(0, 0, LCD_W, LCD_H, BLACK);
+
+    if (v->commissioning) {
+        text(&FONT_SMALL, 4, 1, "MOTOR TEST", AMBER, BLACK);
+        snprintf(a, sizeof a, "A:%s B:%s Belt:%s", v->motor_busy[0] ? "ON" : "-",
+                 v->motor_busy[1] ? "ON" : "-", v->motor_busy[2] ? "ON" : "-");
+        text(&FONT_SMALL, 4, 20, a, WHITE, BLACK);
+        snprintf(a, sizeof a, "IR A:%d  B:%d", v->exit_active[0], v->exit_active[1]);
+        text(&FONT_SMALL, 4, 39, a, GREY, BLACK);
+        snprintf(a, sizeof a, "A:%lu B:%lu", (unsigned long)v->exit_count[0], (unsigned long)v->exit_count[1]);
+        text(&FONT_SMALL, 4, 59, a, WHITE, BLACK);
+        return;
+    }
 
     if (s->state == PM_FAULT) {
         fill(0, 0, LCD_W, 21, RED);
@@ -70,16 +107,20 @@ void lcd_screen_draw(uint8_t *fb, const lcd_view_t *v) {
     if (s->active) {
         char tag[20];
         if (s->state == PM_PAUSED) snprintf(tag, sizeof tag, "PAUSED");
-        else if (v->bays > 1) snprintf(tag, sizeof tag, "Bay %d", s->bay + 1);
-        else tag[0] = 0;
+        else if (v->bays > 1) snprintf(tag, sizeof tag, "%c Box %d", 'A' + s->dropper, s->bay + 1);
+        else snprintf(tag, sizeof tag, "Dropper %c", 'A' + s->dropper);
         text_right(&FONT_SMALL, LCD_W - 4, 1, tag, s->state == PM_PAUSED ? AMBER : ACCENT, BLACK);
-        snprintf(a, sizeof a, "#%u  %s", (unsigned)s->orderId, v->loaded);
+        snprintf(a, sizeof a, "#%u", (unsigned)s->orderId);
         text_to(&FONT_SMALL, 4, 1, a, GREY, BLACK, LCD_W - 10 - width(&FONT_SMALL, tag));
         snprintf(a, sizeof a, "%ld/%ld", (long)s->ir1, (long)s->target);
         if (width(&FONT_BIG, a) <= LCD_W - 4) text_centre(&FONT_BIG, 26, a, WHITE, BLACK);
         else text_centre(&FONT_SMALL, 34, a, WHITE, BLACK);     // too wide for the big numbers (cannot happen while orders stop at 999)
-        fill(4, 70, LCD_W - 8, 5, DIM);
-        if (s->target > 0) fill(4, 70, (int)((LCD_W - 8) * (s->ir1 > s->target ? s->target : s->ir1) / s->target), 5, ACCENT);
+        if (s->state == PM_FLUSHING) snprintf(a, sizeof a, "Belt: %lu s", (unsigned long)((s->belt_tail_ms + 999) / 1000));
+        else if (s->recovery) snprintf(a, sizeof a, "Unjam %d/3", s->attempt);
+        else snprintf(a, sizeof a, "Exit count");
+        text(&FONT_SMALL, 4, 53, a, GREY, BLACK);
+        fill(4, 74, LCD_W - 8, 3, DIM);
+        if (s->target > 0) fill(4, 74, (int)((LCD_W - 8) * (s->ir1 > s->target ? s->target : s->ir1) / s->target), 5, ACCENT);
         return;
     }
 

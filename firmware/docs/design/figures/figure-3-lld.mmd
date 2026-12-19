@@ -1,0 +1,41 @@
+flowchart TD
+  subgraph Startup
+    start["Initialize NVS and load saved state<br/>main/main.c: app_main"]
+    init_hal["Configure GPIO, LEDC, RMT and IR inputs<br/>main/hal_esp.c: hal_esp_init"]
+    init_core["Initialize PickMate core with saved state<br/>main/main.c: app_main"]
+    start_services["Start machine, Wi-Fi, HTTP and LCD services<br/>main/main.c: app_main"]
+    start --> init_hal --> init_core --> start_services
+  end
+
+  subgraph Machine_task
+    tick["Run one machine update and sync hardware settings<br/>main/main.c: machine_task"]
+    dirty{"Core state dirty? — main/main.c: machine_task"}
+    debounce{"Dirty state quiet for over 3000 ms? — main/main.c: machine_task"}
+    export["Export persistent state<br/>pm_export in main/main.c"]
+    save["Write state_v6 blob to NVS<br/>save_store in main/main.c"]
+    wait_machine["Wait until next task tick<br/>5 ms in main/main.c"]
+    tick --> dirty
+    dirty -->|no| wait_machine
+    dirty -->|yes| debounce
+    debounce -->|no| wait_machine
+    debounce -->|yes| export --> save --> wait_machine
+    wait_machine -->|period_ms=5| tick
+  end
+
+  subgraph LCD_task
+    lcd_init{"Framebuffer allocation and panel setup succeeded? — main/lcd.c: lcd_task"}
+    lcd_stop["Log warning and delete LCD task<br/>main/lcd.c: lcd_task"]
+    snapshot["Read core status and network address<br/>main/lcd.c: lcd_task"]
+    changed{"First frame or view changed? — main/lcd.c: lcd_task"}
+    render["Draw the current LCD view<br/>lcd_screen_draw in main/lcd.c"]
+    transfer["Send framebuffer over SPI and light backlight<br/>show in main/lcd.c"]
+    lcd_wait["Wait before the next display snapshot<br/>150 ms in main/lcd.c"]
+    lcd_init -->|no| lcd_stop
+    lcd_init -->|yes| snapshot --> changed
+    changed -->|yes| render --> transfer --> lcd_wait
+    changed -->|no| lcd_wait
+    lcd_wait -->|period_ms=150| snapshot
+  end
+
+  start_services --> tick
+  start_services --> lcd_init

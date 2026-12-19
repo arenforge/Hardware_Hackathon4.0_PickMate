@@ -2,6 +2,8 @@
 // This file only glues things together: flash storage, the machine loop, Wi-Fi and the web server.
 // What the machine does is in components/pm_core; how the pins are driven is in hal_esp.c.
 #include "app.h"
+#include <string.h>
+#include <stddef.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -20,14 +22,39 @@ static bool load_store(void) {
     nvs_handle_t h;
     if (nvs_open("pickmate", NVS_READONLY, &h) != ESP_OK) return false;
     size_t n = sizeof store;
-    bool ok = nvs_get_blob(h, "state", &store, &n) == ESP_OK && n == sizeof store;
+    bool ok = nvs_get_blob(h, "state_v6", &store, &n) == ESP_OK && n == sizeof store;
+    // PM03 appended six int32 settings in PM04; preserve all prior data by sections.
+    if (!ok) {
+        size_t old_size = 0;
+        if (nvs_get_blob(h, "state_v6", NULL, &old_size) == ESP_OK &&
+            old_size == sizeof store - 6 * sizeof(int32_t)) {
+            static unsigned char legacy[sizeof store];
+            size_t length = old_size;
+            if (nvs_get_blob(h, "state_v6", legacy, &length) == ESP_OK) {
+                uint32_t magic;
+                memcpy(&magic, legacy, sizeof magic);
+                if (magic == 0x504D3033u) {
+                    memset(&store, 0, sizeof store);
+                    pm_config_defaults(&store.cfg);
+                    size_t old_cfg = sizeof store.cfg - 6 * sizeof(int32_t);
+                    memcpy(&store.cfg, legacy + 8, old_cfg);
+                    memcpy(&store.skus, legacy + 8 + old_cfg,
+                           sizeof store - offsetof(pm_persist_t, skus));
+                    store.magic = PM_PERSIST_MAGIC; store.size = sizeof store;
+                    store.cfg.noFlowMs = 2500;
+                    store.cfg.transportAMs = store.cfg.transportBMs = 10000;
+                    ok = true;
+                }
+            }
+        }
+    }
     nvs_close(h);
     return ok;
 }
 static void save_store(void) {
     nvs_handle_t h;
     if (nvs_open("pickmate", NVS_READWRITE, &h) != ESP_OK) { ESP_LOGW(TAG, "could not open flash storage"); return; }
-    if (nvs_set_blob(h, "state", &store, sizeof store) != ESP_OK || nvs_commit(h) != ESP_OK) ESP_LOGW(TAG, "could not save to flash");
+    if (nvs_set_blob(h, "state_v6", &store, sizeof store) != ESP_OK || nvs_commit(h) != ESP_OK) ESP_LOGW(TAG, "could not save to flash");
     nvs_close(h);
 }
 
@@ -54,7 +81,7 @@ static void machine_task(void *arg) {
 
 void app_main(void) {
     esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); err = nvs_flash_init(); }
+    // Never erase customer stock/history as an initialization fallback.
     ESP_ERROR_CHECK(err);
 
     core_mutex = xSemaphoreCreateMutex();

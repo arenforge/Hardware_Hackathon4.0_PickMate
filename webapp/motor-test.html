@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PickMate motor test</title>
+<style>body{font:18px sans-serif;max-width:650px;margin:24px;background:#182025;color:white}button,input{font:inherit;padding:14px;margin:6px}button{cursor:pointer}#stop{background:#c22;color:white}pre{white-space:pre-wrap}</style>
+<h1>PCB v2 motor test</h1><p>Works only while no order is running. Empty magazines first. Test one motor at a time. Use only 5 V power. Driver lights must go off after every move.</p>
+<p>M1 = Dropper A; M2 = Dropper B; M3 = belt. Run keeps a motor turning until Stop, or for 2 minutes at most.</p>
+<div id="motors"></div><button id="stop">STOP ALL STEPPERS</button>
+<h2>Sorting servo</h2><p>Begin at 90°, then try small changes. Stop if the mechanism binds. Servo holds its last position; Stop above releases steppers only.</p>
+<input id="angle" type="number" min="0" max="180" value="90"><button id="servo">Move servo</button>
+<p>Speeds and directions are under Machine, Settings in the <a href="/#machine" style="color:#7fe0a5">main page</a>, which has these same tests.</p>
+<pre id="result">Ready. No motion is requested on page load.</pre>
+<script>
+const result=document.getElementById('result');
+async function post(path,body){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body)});result.textContent=await r.text();}catch(e){result.textContent='Connection lost. A jog is bounded to 256 half-steps. Remove motor power if needed. '+e;}}
+for(const axis of ['m1','m2','m3']){const row=document.createElement('div');row.textContent=axis.toUpperCase();for(const n of [-256,256]){const b=document.createElement('button');b.textContent=n<0?'Backward 256':'Forward 256';b.onclick=()=>post('/api/jog',{axis,n});row.append(b);}for(const n of [-1,1,0]){const b=document.createElement('button');b.textContent=n<0?'Run backward':n>0?'Run forward':'Stop';b.onclick=()=>post('/api/jog',{axis:axis+'run',n});row.append(b);}document.getElementById('motors').append(row);}
+document.getElementById('stop').onclick=()=>post('/api/control',{action:'stop'});
+document.getElementById('servo').onclick=()=>post('/api/jog',{axis:'servodeg',n:Number(document.getElementById('angle').value)});
+</script></html>

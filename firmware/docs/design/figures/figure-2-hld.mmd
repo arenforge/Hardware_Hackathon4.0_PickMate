@@ -1,0 +1,67 @@
+flowchart TD
+  subgraph Bringup_and_machine_logic
+    boot["Firmware startup<br/>main/main.c"]
+    machine["Machine tick task<br/>main/main.c: machine_task"]
+    core["PickMate machine logic<br/>components/pm_core/pm_core.c"]
+    hal["ESP hardware adapter<br/>main/hal_esp.c"]
+  end
+
+  subgraph Motion_and_indication_hardware
+    steppers["Stepper coil outputs<br/>Drum 13,14,15,16#59; strip 9,8,7,6#59; belt 2,1,4,5"]
+    ir["Exit IR sensors<br/>IR 1 GPIO 17#59; IR 2 GPIO 18"]
+    ledc["Servo PWM output<br/>LEDC channel 0, GPIO 10"]
+    servo["MG90S bay-position servo<br/>signal GPIO 10"]
+    rgb["On-board NeoPixel<br/>RMT data GPIO 33"]
+  end
+
+  subgraph LCD_display_path
+    lcd_task["LCD snapshot task<br/>main/lcd.c"]
+    screen["LCD framebuffer renderer<br/>main/lcd_screen.c"]
+    spi["SPI2 display bus<br/>SCK 35, MOSI 36, CS 21"]
+    lcd_ctrl["LCD control outputs<br/>DC 12, backlight 41, reset 42"]
+    panel["ST7735 LCD panel<br/>160 x 80"]
+  end
+
+  subgraph Board_network_and_HTTP_service
+    wifi["Wi-Fi AP plus optional station<br/>main/net.c"]
+    radio["ESP Wi-Fi interfaces<br/>AP and STA"]
+    web["HTTP server and API<br/>main/web.c"]
+    client["HTTP client<br/>board-served web assets and API"]
+  end
+
+  subgraph Persistent_state
+    nvs["NVS state storage<br/>namespace pickmate, key state_v6"]
+  end
+
+  boot -->|pm_init and hal_esp_init| hal
+  boot -->|pm_init| core
+  boot -->|xTaskCreate machine_task| machine
+  machine -->|pm_tick| core
+  machine -->|hal_esp_sync_config| hal
+  core -->|pm_hal_t callbacks| hal
+  hal -->|gpio_set_level coil patterns| steppers
+  ir -->|GPIO input and interrupt edges| hal
+  hal -->|LEDC duty and update| ledc
+  ledc -->|50 Hz PWM signal| servo
+  hal -->|RMT transmit| rgb
+
+  boot -->|lcd_start| lcd_task
+  lcd_task -->|core_lock snapshot and pm_status| core
+  lcd_task -->|net_where| wifi
+  lcd_task -->|lcd_screen_draw| screen
+  screen -->|RGB565 framebuffer| lcd_task
+  lcd_task -->|spi_device_transmit| spi
+  spi -->|SPI transactions| panel
+  lcd_task -->|gpio_set_level DC, reset and backlight| lcd_ctrl
+  lcd_ctrl -->|LCD control signals| panel
+
+  boot -->|net_start| wifi
+  wifi -->|esp_wifi APSTA configuration| radio
+  boot -->|web_start| web
+  client -->|HTTP requests and responses over Wi-Fi| web
+  web -->|pm_api under core_lock| core
+  wifi -->|pm_set_net| core
+
+  boot -->|load_store and save_store| nvs
+  machine -->|pm_export after dirty-state debounce| core
+  machine -->|save_store| nvs

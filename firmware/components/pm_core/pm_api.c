@@ -45,6 +45,14 @@ static void put_state(pm_buf_t *b, uint32_t since) {
 
     pm_buf_printf(b, "},\"m\":{\"state\":\"%s\",\"fault\":\"%s\",\"wait\":\"%s\",\"active\":%s,", pm_state_name(PM.state), FAULT[PM.fault], WAIT[PM.wait],
                   PM.active ? "true" : "false");
+    uint32_t tail = 0;
+    if (PM.state == PM_FLUSHING) {
+        uint32_t duration = (uint32_t)(PM.dropper == 0 ? PM.cfg.transportAMs : PM.cfg.transportBMs);
+        uint32_t elapsed = now - PM.transport_at;
+        if (elapsed < duration) tail = duration - elapsed;
+    }
+    pm_buf_printf(b, "\"recovery\":%d,\"attempt\":%d,\"beltTailMs\":%lu,", PM.recovery_phase, PM.recovery_attempt, (unsigned long)tail);
+    pm_buf_printf(b, "\"dropper\":%d,\"run\":[%d,%d,%d],", PM.dropper, PM.run_dir[0], PM.run_dir[1], PM.run_dir[2]);
     pm_buf_printf(b, "\"orderId\":%u,\"sku\":", PM.active ? (unsigned)PM.job.id : 0u);
     pm_buf_json_str(b, PM.active ? PM.job.sku : "");
     pm_buf_printf(b, ",\"note\":"); pm_buf_json_str(b, PM.active ? PM.job.note : "");
@@ -63,7 +71,7 @@ static void put_state(pm_buf_t *b, uint32_t since) {
     pm_buf_printf(b, ",\"bays\":[");
     for (int i = 0; i < c->bayCount; i++) {          // only the bays that are switched on
         const pm_bay_t *y = &PM.bays[i];
-        int32_t qty = y->state == PM_BAY_FILLING ? (c->verify == 2 ? PM.ir2 : PM.ir1) : y->qty;
+        int32_t qty = y->state == PM_BAY_FILLING ? PM.ir1 : y->qty;
         pm_buf_printf(b, "%s{\"state\":\"%s\",\"orderId\":%u,\"sku\":", i ? "," : "", BAY[y->state > 2 ? 0 : y->state], (unsigned)y->orderId);
         pm_buf_json_str(b, y->sku);
         pm_buf_printf(b, ",\"qty\":%ld,\"result\":\"%s\"}", (long)qty, pm_result_name(y->result));

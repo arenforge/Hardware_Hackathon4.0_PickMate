@@ -8,6 +8,10 @@
 
 typedef struct {
     pm_status_t st;
+    bool commissioning;
+    bool motor_busy[3];
+    bool exit_active[2];
+    uint32_t exit_count[2];
     char        loaded[PM_ID_LEN];      // screw in the magazine
     int         bays;                   // how many bays are switched on (1: a single box)
     char        ssid[33], ip[20];       // how to reach the web app
@@ -17,3 +21,8 @@ typedef struct {
 
 // fb: LCD_W * LCD_H pixels, 2 bytes each (RGB565, high byte first), top-left pixel first.
 void lcd_screen_draw(uint8_t *fb, const lcd_view_t *v);
+
+/** @brief Draw calibration geometry into an LCD_W * LCD_H * 2 byte buffer.
+ * @param fb Writable RGB565 framebuffer, high byte first.
+ */
+void lcd_screen_diagnostic(uint8_t *fb);

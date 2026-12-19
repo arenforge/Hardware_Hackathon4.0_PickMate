@@ -20,11 +20,18 @@ const pm_cfgkey_t PM_CFG_KEYS[] = {
     K(fast, 0, 1, 0),
     K(d1, 1, 40, 12),                K(d2, 1, 42, 15),               K(dEnd, 3, 44, 19),
     K(irLow, 0, 1, 1),               K(dropSensor, 0, 1, 0),         K(dropWaitMs, 50, 3000, 350),
-    K(verify, 0, 2, 2),              K(retry, 1, 20, 6),             K(settleMs, 100, 5000, 600),
+    K(jamShakes, 1, 10, 2),          K(retry, 1, 20, 6),             K(settleMs, 100, 5000, 600),
     K(bayCount, 1, PM_BAYS, 1),
     K(bay0, 0, 180, 20),             K(bay1, 0, 180, 65),            K(bay2, 0, 180, 110),   K(bay3, 0, 180, 155),
     K(servoMinUs, 300, 1200, 500),   K(servoMaxUs, 1800, 2700, 2400),
-    K(buzzer, 0, 1, 1),              K(autostart, 0, 1, 1),          K(hold, 0, 1, 0),
+    K(buzzer, 0, 0, 0), K(autostart, 0, 0, 0), K(hold, 0, 0, 0),
+    K(beltSteps, 200, 100000, 4096), K(beltRpm10, 10, 300, 120), K(beltDir, -1, 1, 1),
+    K(transportAMs, 100, 120000, 10000), K(transportBMs, 100, 120000, 10000),
+    K(noFlowMs, 1000, 120000, 2500), K(quietMs, 100, 5000, 600),
+    K(jamBackSteps, 1, 512, 64), K(jamForwardSteps, 1, 512, 64),
+    K(jamRpm10, 10, 100, 50), K(jamSettleMs, 10, 2000, 100),
+    K(sensorActiveMs, 1, 100, 2), K(sensorClearMs, 1, 200, 5),
+    K(magazineA, 0, PM_MAX_SKUS, 1), K(magazineB, 0, PM_MAX_SKUS, 2), K(irBLow, 0, 1, 1),
 };
 const int PM_CFG_NKEYS = (int)(sizeof PM_CFG_KEYS / sizeof PM_CFG_KEYS[0]);
 
@@ -34,14 +41,21 @@ void pm_config_defaults(pm_config_t *c) {
     for (int i = 0; i < PM_CFG_NKEYS; i++) *cfg_field(c, &PM_CFG_KEYS[i]) = PM_CFG_KEYS[i].def;
 }
 
+// A saved setting that is outside its range goes back to its default. Nothing else is thrown away.
+static void config_repair(pm_config_t *c) {
+    for (int i = 0; i < PM_CFG_NKEYS; i++) {
+        int32_t *v = cfg_field(c, &PM_CFG_KEYS[i]);
+        if (*v < PM_CFG_KEYS[i].min || *v > PM_CFG_KEYS[i].max) *v = PM_CFG_KEYS[i].def;
+    }
+}
+
 static const char *config_check(const pm_config_t *c) {
     for (int i = 0; i < PM_CFG_NKEYS; i++) {
         int32_t v = *cfg_field((pm_config_t *)c, &PM_CFG_KEYS[i]);
         if (v < PM_CFG_KEYS[i].min || v > PM_CFG_KEYS[i].max) return "A setting is out of range";
     }
-    if (c->drumDir == 0 || c->stripDir == 0) return "Direction must be 1 or -1";
+    if (c->drumDir == 0 || c->stripDir == 0 || c->beltDir == 0) return "Direction must be 1 or -1";
     if (c->d1 + 1 > c->dEnd) return "IR 1 must be at least one pocket before the end of the strip";
-    if (c->verify == 2 && (c->d2 < c->d1 || c->d2 + 1 > c->dEnd)) return "IR 2 must sit after IR 1 and at least one pocket before the end";
     if (c->servoMinUs >= c->servoMaxUs) return "Servo pulse range is the wrong way round";
     return NULL;
 }
@@ -114,129 +128,27 @@ static void beep(int count, uint32_t on_ms, uint32_t off_ms, bool repeat) {
     PM.bzState = true; PM.bzT = PM.hal->millis();
     PM.hal->buzzer(true);
 }
-static void beep_stop(void) { PM.bzLeft = 0; PM.bzRepeat = false; PM.bzState = false; PM.hal->buzzer(false); }
-static void beep_tick(uint32_t now) {
-    if (PM.bzLeft <= 0) return;
-    if (PM.bzState && now - PM.bzT >= PM.bzOn) {
-        PM.bzState = false; PM.bzT = now; PM.hal->buzzer(false);
-        if (!PM.bzRepeat && --PM.bzLeft <= 0) return;
-    } else if (!PM.bzState && now - PM.bzT >= PM.bzOff) {
-        PM.bzState = true; PM.bzT = now; PM.hal->buzzer(true);
-    }
-}
+
 
 // ---------------------------------------------------------------- motion
 static uint32_t step_us(int32_t rpm10, int32_t steps_per_rev) {
     uint32_t us = (uint32_t)(600000000LL / ((int64_t)rpm10 * steps_per_rev));
     return us < 600 ? 600 : us;                       // the 28BYJ-48 stalls if stepped faster than this
 }
-// Steps for one groove or one pocket. The remainder is carried over so 4096 / 6 never drifts.
-static int32_t slot_steps(int32_t *acc, int32_t steps_per_rev, int32_t slots) {
-    *acc += steps_per_rev;
-    int32_t n = *acc / slots;
-    *acc -= n * slots;
-    return n;
-}
-static void move_drum_slot(int dir) {
-    int32_t n = slot_steps(&PM.drumAcc, PM.cfg.drumSteps, PM.cfg.grooves);
-    uint32_t us = step_us(PM.cfg.drumRpm10, PM.cfg.drumSteps);
-    PM.hal->stepper_move(PM_AXIS_DRUM, n * dir * PM.cfg.drumDir, us);
-    PM.drumSlots += (uint32_t)dir;
-    uint32_t ms = (uint32_t)((uint64_t)n * us / 1000);
-    if (ms * 3 + 2000 > PM.moveLimitMs) PM.moveLimitMs = ms * 3 + 2000;
-}
-static void move_strip_slot(int dir) {
-    int32_t n = slot_steps(&PM.stripAcc, PM.cfg.stripSteps, PM.cfg.teeth);
-    uint32_t us = step_us(PM.cfg.stripRpm10, PM.cfg.stripSteps);
-    PM.hal->stepper_move(PM_AXIS_STRIP, n * dir * PM.cfg.stripDir, us);
-    uint32_t ms = (uint32_t)((uint64_t)n * us / 1000);
-    if (ms * 3 + 2000 > PM.moveLimitMs) PM.moveLimitMs = ms * 3 + 2000;
-}
-
-// ---------------------------------------------------------------- one order
-static int pending(void) {            // screws dropped that IR 1 has not judged yet
-    int n = 0;
-    for (int i = 0; i <= PM.cfg.d1 + 1 && i < PM_MAX_POCKETS; i++)
-        if ((PM.pk[i] & PK_EXPECT) && !(PM.pk[i] & PK_SEEN1)) n++;
-    return n;
-}
-static bool need_more(void) { return !PM.abortReq && PM.ir1 + pending() < PM.job.qty; }
-static bool strip_empty(void) {
-    for (int i = 0; i <= PM.cfg.dEnd && i < PM_MAX_POCKETS; i++)
-        if (PM.pk[i] & (PK_EXPECT | PK_SEEN1)) return false;
-    return true;
-}
-
 static void count_piece(void) {       // one screw is confirmed to have left the magazine
     PM.ir1++;
     pm_sku_t *s = sku_find(PM.job.sku);
     if (s) { if (s->stock > 0) s->stock--; s->picked++; }
 }
 
-// Finds the pocket a sensor hit belongs to: the expected pocket, or its neighbour if the sensor sits one pocket off.
-// The pocket furthest along is tried first, because it gets no later chance to be seen.
-static int match(int d, uint8_t want, uint8_t without) {
-    const int order[3] = { d + 1, d, d - 1 };
-    for (int k = 0; k < 3; k++) {
-        int i = order[k];
-        if (i < 0 || i >= PM_MAX_POCKETS) continue;
-        if ((PM.pk[i] & want) && !(PM.pk[i] & without)) return i;
-    }
-    return -1;
-}
-
-static void after_strip_move(void) {
-    const pm_config_t *c = &PM.cfg;
-    memmove(&PM.pk[1], &PM.pk[0], PM_MAX_POCKETS - 1);
-    PM.pk[0] = 0;
-    for (int i = c->dEnd + 1; i < PM_MAX_POCKETS; i++) PM.pk[i] = 0;   // these have fallen into the box
-    PM.cycle++;
-
-    bool h1 = PM.hal->ir_take(PM_IR_1) > 0;
-    bool h2 = PM.hal->ir_take(PM_IR_2) > 0;
-
-    if (c->verify >= 1) {
-        if (h1) {
-            int i = match(c->d1, PK_EXPECT, PK_SEEN1);
-            if (i >= 0) { PM.pk[i] |= PK_SEEN1; PM.consec = 0; PM.primed = true; }
-            else { PM.pk[c->d1] |= PK_SEEN1 | PK_STRAY; PM.stray++; pm_event(1, "IR 1 saw a screw that was not expected"); }
-            count_piece();
-        }
-        int late = c->d1 + 1;
-        if ((PM.pk[late] & PK_EXPECT) && !(PM.pk[late] & PK_SEEN1)) {
-            if (!(PM.pk[late] & PK_DOUBT)) PM.consec++;   // pockets filled before a refill are known to be empty
-            PM.pk[late] = PK_MISSED;
-            PM.miss++;
-            pm_event(1, "Empty groove: nothing reached IR 1, dropping one more");
-        }
-    } else if ((PM.pk[c->d1] & PK_EXPECT) && !(PM.pk[c->d1] & PK_SEEN1)) {
-        PM.pk[c->d1] |= PK_SEEN1;                    // not verifying: take the drum's word for it
-        count_piece();
-    }
-
-    if (c->verify == 2) {
-        if (h2) {
-            int i = match(c->d2, PK_SEEN1, PK_SEEN2);
-            if (i >= 0) PM.pk[i] |= PK_SEEN2;
-            else pm_event(1, "IR 2 saw a screw that IR 1 did not");
-            PM.ir2++;
-        }
-    } else if ((PM.pk[c->d2] & PK_SEEN1) && !(PM.pk[c->d2] & PK_SEEN2)) {
-        PM.pk[c->d2] |= PK_SEEN2;
-        PM.ir2++;
-    }
-}
-
 static void finish_order(void) {
-    const pm_config_t *c = &PM.cfg;
-    int32_t delivered = c->verify == 2 ? PM.ir2 : PM.ir1;
+    int32_t delivered = PM.ir1; // exits observed, not independently verified box arrivals
     pm_result_t r;
     if (PM.abortReq) r = PM_RES_ABORTED;
-    else if (c->verify == 0) r = PM_RES_UNVERIFIED;
-    else if (c->verify == 2 && PM.ir1 != PM.ir2) r = PM_RES_MISMATCH;
+    else if (PM.stray) r = PM_RES_MISMATCH;
     else if (PM.ir1 > PM.job.qty) r = PM_RES_OVER;
     else if (PM.ir1 < PM.job.qty) r = PM_RES_SHORT;
-    else r = PM_RES_OK;
+    else r = PM_RES_UNVERIFIED; // IR3 unused: timed clearance only
 
     pm_hist_t *h = &PM.hist[PM.histHead];
     PM.histHead = (uint16_t)((PM.histHead + 1) % PM_HIST);
@@ -285,119 +197,189 @@ static void raise_fault(pm_fault_t f, const char *text) {
     beep(1, 250, 250, true);
 }
 
-static void run_cycle(uint32_t now) {
-    const pm_config_t *c = &PM.cfg;
-    switch (PM.phase) {
-    case PH_DECIDE: {
-        if (PM.pauseReq) {
-            PM.pauseReq = false; PM.resumeTo = PM.state; PM.state = PM_PAUSED;
-            pm_event(0, "Paused");
-            return;
-        }
-        bool need = need_more();
-        if (!need && strip_empty()) { finish_order(); return; }
-        // A drum that was just filled turns half a turn before its first screw reaches the bottom.
-        int32_t limit = c->retry + (PM.primed ? 0 : (c->grooves + 1) / 2);
-        if (need && PM.consec >= limit) {
-            raise_fault(PM_FAULT_EMPTY, "No screws are coming out. Refill the magazine or clear the jam, then press Resume");
-            return;
-        }
-        PM.state = need ? PM_RUNNING : PM_FLUSHING;
-        PM.phaseT = now; PM.moveLimitMs = 0;
-        if (need) {
-            move_drum_slot(1);
-            PM.steps++;
-            if (c->fast && !c->dropSensor) { move_strip_slot(1); PM.phase = PH_BOTH_WAIT; }
-            else PM.phase = PH_DRUM_WAIT;
-        } else {
-            move_strip_slot(1);
-            PM.phase = PH_STRIP_WAIT;
-        }
-        return;
-    }
-    case PH_DRUM_WAIT:
-        if (PM.hal->stepper_busy(PM_AXIS_DRUM)) break;
-        if (c->dropSensor) { PM.phase = PH_DROP_WAIT; PM.phaseT = now; return; }
-        PM.pk[0] |= PK_EXPECT;
-        PM.moveLimitMs = 0; PM.phaseT = now;
-        move_strip_slot(1); PM.phase = PH_STRIP_WAIT;
-        return;
-    case PH_DROP_WAIT:
-        if (now - PM.phaseT < (uint32_t)c->dropWaitMs) return;
-        if (PM.hal->ir_take(PM_IR_DROP) > 0) {
-            PM.pk[0] |= PK_EXPECT; PM.consec = 0; PM.primed = true;
-            PM.moveLimitMs = 0; PM.phaseT = now;
-            move_strip_slot(1); PM.phase = PH_STRIP_WAIT;
-        } else {
-            PM.miss++; PM.consec++;
-            pm_event(1, "Empty groove at the drum, turning one more");
-            PM.phase = PH_DECIDE;
-        }
-        return;
-    case PH_BOTH_WAIT:
-        if (PM.hal->stepper_busy(PM_AXIS_DRUM) || PM.hal->stepper_busy(PM_AXIS_STRIP)) break;
-        after_strip_move();
-        PM.pk[0] |= PK_EXPECT;                       // it fell into the pocket that just arrived
-        PM.phase = PH_DECIDE;
-        return;
-    case PH_STRIP_WAIT:
-        if (PM.hal->stepper_busy(PM_AXIS_STRIP)) break;
-        after_strip_move();
-        PM.phase = PH_DECIDE;
-        return;
-    }
-    if (PM.moveLimitMs && now - PM.phaseT > PM.moveLimitMs) {
-        PM.phase = PH_DECIDE;
-        raise_fault(PM_FAULT_MOTOR, "A motor did not finish its move. Check the wiring and the 5 V supply, then press Resume");
+static void stop_motors(void) {
+    for (int axis = 0; axis < PM_AXIS_COUNT; axis++) PM.hal->stepper_move(axis, 0, 0);
+}
+
+// ---------------------------------------------------------------- bench test: keep a motor turning until told to stop
+#define RUN_CHUNK  1024          // half-steps asked for at a time; the next lot is asked for as soon as these are done
+#define RUN_MAX_MS 120000u       // a test that was forgotten stops by itself
+static void axis_drive(int axis, int32_t *dir, int32_t *rpm10, int32_t *steps) {
+    const int32_t dirs[PM_AXIS_COUNT] = { PM.cfg.drumDir, PM.cfg.stripDir, PM.cfg.beltDir };
+    const int32_t speeds[PM_AXIS_COUNT] = { PM.cfg.drumRpm10, PM.cfg.stripRpm10, PM.cfg.beltRpm10 };
+    const int32_t turns[PM_AXIS_COUNT] = { PM.cfg.drumSteps, PM.cfg.stripSteps, PM.cfg.beltSteps };
+    *dir = dirs[axis]; *rpm10 = speeds[axis]; *steps = turns[axis];
+}
+static void run_stop_all(void) {
+    for (int axis = 0; axis < PM_AXIS_COUNT; axis++)
+        if (PM.run_dir[axis]) { PM.run_dir[axis] = 0; PM.hal->stepper_move(axis, 0, 0); }
+}
+static void run_tick(uint32_t now) {
+    for (int axis = 0; axis < PM_AXIS_COUNT; axis++) {
+        if (!PM.run_dir[axis]) continue;
+        if (PM.active || now - PM.run_at[axis] >= RUN_MAX_MS) { PM.run_dir[axis] = 0; PM.hal->stepper_move(axis, 0, 0); continue; }
+        if (PM.hal->stepper_busy(axis)) continue;
+        int32_t dir, rpm10, steps;
+        axis_drive(axis, &dir, &rpm10, &steps);
+        PM.hal->stepper_move(axis, RUN_CHUNK * PM.run_dir[axis] * dir, step_us(rpm10, steps));
     }
 }
 
-static void try_start_next(void) {
-    if (PM.qlen == 0) { PM.wait = PM_WAIT_NONE; PM.startReq = false; return; }
-    const pm_order_t *o = &PM.queue[0];
-    if (!PM.cfg.autostart && !PM.startReq) { PM.wait = PM_WAIT_START; return; }
-    if (strcmp(o->sku, PM.loaded) != 0) { PM.wait = PM_WAIT_CHANGEOVER; return; }
-    const pm_sku_t *s = sku_find(o->sku);
-    if (s && s->stock < o->qty) { PM.wait = PM_WAIT_STOCK; return; }
-    int bay = o->bay;
-    if (bay >= PM.cfg.bayCount) bay = -1;               // queued for a bay that has been switched off since
-    if (bay >= 0) { if (PM.bays[bay].state != PM_BAY_FREE) bay = -2; }
-    else for (int i = 0; i < PM.cfg.bayCount; i++) if (PM.bays[i].state == PM_BAY_FREE) { bay = i; break; }
-    if (bay < 0) { PM.wait = PM_WAIT_BAYS; return; }
+static int source_for(const char *sku) {
+    const int32_t assigned[2] = { PM.cfg.magazineA, PM.cfg.magazineB };
+    for (int source = 0; source < 2; source++) {
+        int32_t index = assigned[source] - 1;
+        if (index >= 0 && index < PM_MAX_SKUS && PM.skus[index].used &&
+            strcmp(PM.skus[index].id, sku) == 0) return source;
+    }
+    return -1;
+}
 
-    PM.job = *o;
-    memmove(&PM.queue[0], &PM.queue[1], sizeof(pm_order_t) * (size_t)(PM.qlen - 1));
-    PM.qlen--;
-    PM.wait = PM_WAIT_NONE;
-    PM.active = true; PM.abortReq = false; PM.pauseReq = false;
-    PM.steps = PM.ir1 = PM.ir2 = PM.miss = PM.stray = PM.consec = 0;
-    memset(PM.pk, 0, sizeof PM.pk);
-    PM.hal->ir_take(PM_IR_DROP); PM.hal->ir_take(PM_IR_1); PM.hal->ir_take(PM_IR_2);   // forget anything seen while idle
-    PM.bay = bay;
-    pm_bay_t *b = &PM.bays[bay];
-    b->state = PM_BAY_FILLING; b->orderId = PM.job.id; b->qty = 0; b->result = PM_RES_OK;
-    copy(b->sku, PM.job.sku, sizeof b->sku);
+static void try_start_next(void) {
+    if (!PM.qlen) { PM.wait = PM_WAIT_NONE; PM.startReq = false; return; }
+    if (!PM.startReq) { PM.wait = PM_WAIT_START; return; }
+    const pm_order_t *order = &PM.queue[0];
+    int source = source_for(order->sku);
+    if (source < 0) { PM.wait = PM_WAIT_CHANGEOVER; return; }
+    const pm_sku_t *sku = sku_find(order->sku);
+    if (!sku || sku->stock < order->qty) { PM.wait = PM_WAIT_STOCK; return; }
+    int bay = order->bay;
+    if (bay < 0) for (int i = 0; i < PM.cfg.bayCount; i++)
+        if (PM.bays[i].state == PM_BAY_FREE) { bay = i; break; }
+    if (bay < 0 || bay >= PM.cfg.bayCount || PM.bays[bay].state != PM_BAY_FREE) {
+        PM.wait = PM_WAIT_BAYS; return;
+    }
+    if (PM.hal->ir_level(PM_IR_1) || PM.hal->ir_level(PM_IR_2)) {
+        PM.wait = PM_WAIT_START; PM.startReq = false;
+        pm_event(2, "Clear both exit sensors before Start"); return;
+    }
+    PM.job = *order;
+    memmove(PM.queue, PM.queue + 1, sizeof(pm_order_t) * (size_t)(--PM.qlen));
+    PM.dropper = source; PM.bay = bay; PM.active = true; PM.startReq = false;
+    PM.abortReq = PM.pauseReq = false;
+    PM.recovery_phase = PM.recovery_attempt = 0;
+    PM.ir1 = PM.ir2 = PM.steps = PM.miss = PM.stray = 0;
+    PM.hal->ir_take(PM_IR_1); PM.hal->ir_take(PM_IR_2);
+    pm_bay_t *box = &PM.bays[bay];
+    box->state = PM_BAY_FILLING; box->orderId = PM.job.id;
+    copy(box->sku, PM.job.sku, sizeof box->sku);
+    box->qty = 0; box->result = PM_RES_UNVERIFIED;
     PM.jobStart = PM.phaseT = PM.hal->millis();
     servo_to(bay_angle(bay));
-    PM.state = PM_MOVING; PM.phase = PH_DECIDE;
-    pm_event(0, "Order #%u started: %ld x %s into %s", (unsigned)PM.job.id, (long)PM.job.qty, PM.job.sku, bay_name(bay));
-    PM.dirty = true;
+    PM.state = PM_MOVING; PM.wait = PM_WAIT_NONE; PM.dirty = true;
+    pm_event(0, "Dropper %c: order #%u, target %ld", 'A' + source,
+             (unsigned)PM.job.id, (long)PM.job.qty);
 }
 
 void pm_tick(void) {
     uint32_t now = PM.hal->millis();
-    beep_tick(now);
-    switch (PM.state) {
-    case PM_IDLE:     try_start_next(); break;
-    case PM_MOVING:   if (now - PM.phaseT >= (uint32_t)PM.cfg.settleMs) { PM.state = PM_RUNNING; PM.phase = PH_DECIDE; } break;
-    case PM_RUNNING:
-    case PM_FLUSHING: run_cycle(now); break;
-    case PM_PAUSED:
-    case PM_FAULT:    break;
+    uint32_t edges[2] = { 0, 0 };
+    // 32-bit millisecond elapsed arithmetic supports intervals below half the wrap range.
+    for (int channel = 0; channel < 2; channel++) {
+        bool raw = PM.hal->ir_level(channel == 0 ? PM_IR_1 : PM_IR_2);
+        if (raw != PM.sensor_raw[channel]) {
+            PM.sensor_raw[channel] = raw; PM.sensor_since[channel] = now;
+        }
+        uint32_t stable = now - PM.sensor_since[channel];
+        if (!raw && stable >= (uint32_t)PM.cfg.sensorClearMs) PM.sensor_armed[channel] = true;
+        if (raw && PM.sensor_armed[channel] && stable >= (uint32_t)PM.cfg.sensorActiveMs) {
+            PM.sensor_armed[channel] = false; edges[channel] = 1;
+        }
+        PM.hal->ir_take(channel == 0 ? PM_IR_1 : PM_IR_2); // discard unqualified raw diagnostics
     }
-    // status light: steady while working, fast blink on a fault, short blink every 2 s when idle
-    bool led = PM.state == PM_FAULT ? (now / 150) % 2 == 0 : PM.active ? true : (now % 2000) < 60;
-    PM.hal->led(led);
+    if (PM.active) {
+        uint32_t selected = edges[PM.dropper];
+        if (selected > 999u) {
+            stop_motors(); PM.stray++;
+            raise_fault(PM_FAULT_MOTOR, "Exit event burst: count uncertain; abort and inspect");
+            selected = 0;
+        }
+        if (selected) {
+            for (uint32_t i = 0; i < selected; i++) count_piece();
+            PM.flow_at = now; PM.quiet_at = now; PM.dirty = true;
+            if (!PM.recovery_phase) PM.recovery_attempt = 0;     // screws are flowing again: the next stall starts from try 1
+        }
+        if (edges[1 - PM.dropper] || PM.ir1 > PM.job.qty ||
+            (selected && (PM.state == PM_PAUSED || PM.state == PM_MOVING))) {
+            stop_motors(); PM.stray++;
+            raise_fault(PM_FAULT_MOTOR, "Unexpected exit count: inspect belt and recount box");
+        }
+    }
+    run_tick(now);
+    switch (PM.state) {
+    case PM_IDLE: try_start_next(); break;
+    case PM_MOVING:
+        if (now - PM.phaseT >= (uint32_t)PM.cfg.settleMs) {
+            PM.state = PM_RUNNING; PM.flow_at = now;
+            pm_event(0, "Dispensing: belt and dropper enabled");
+        }
+        break;
+    case PM_RUNNING:
+        if (PM.ir1 >= PM.job.qty) {
+            PM.hal->stepper_move(PM.dropper, 0, 0);
+            PM.transport_at = now; PM.phase = 1; PM.state = PM_FLUSHING;
+            PM.recovery_phase = 0;
+            pm_event(0, "Target reached: dropper stopped, belt tail running");
+        } else {
+            int32_t steps = PM.dropper == 0 ? PM.cfg.drumSteps : PM.cfg.stripSteps;
+            int32_t dir = PM.dropper == 0 ? PM.cfg.drumDir : PM.cfg.stripDir;
+            bool busy = PM.hal->stepper_busy(PM.dropper);
+            if (PM.recovery_phase == 1 && !busy) {
+                PM.recovery_phase = 2; PM.recovery_at = now;
+            } else if (PM.recovery_phase == 2 && now - PM.recovery_at >= (uint32_t)PM.cfg.jamSettleMs) {
+                PM.hal->stepper_move(PM.dropper, PM.cfg.jamForwardSteps * dir, step_us(PM.cfg.jamRpm10, steps));
+                PM.recovery_phase = 3;
+            } else if (PM.recovery_phase == 3 && !busy) {         // one back-and-forward shake is done
+                if (--PM.recovery_left > 0 && PM.ir1 == PM.recovery_from) {
+                    PM.recovery_phase = 4; PM.recovery_at = now;  // nothing came out: pause, then shake again
+                } else {
+                    if (PM.ir1 != PM.recovery_from) PM.recovery_attempt = 0;   // it came free
+                    PM.recovery_phase = 0; PM.flow_at = now;
+                }
+            } else if (PM.recovery_phase == 4 && now - PM.recovery_at >= (uint32_t)PM.cfg.jamSettleMs) {
+                PM.hal->stepper_move(PM.dropper, -PM.cfg.jamBackSteps * dir, step_us(PM.cfg.jamRpm10, steps));
+                PM.recovery_phase = 1;
+            } else if (!PM.recovery_phase && now - PM.flow_at >= (uint32_t)PM.cfg.noFlowMs) {
+                PM.hal->stepper_move(PM.dropper, 0, 0);
+                if (PM.recovery_attempt >= 3) {
+                    stop_motors();
+                    raise_fault(PM_FAULT_EMPTY, "No screws after 3 recovery attempts: inspect magazine");
+                } else {
+                    PM.recovery_attempt++;
+                    PM.recovery_left = (int)PM.cfg.jamShakes; PM.recovery_from = PM.ir1;
+                    PM.hal->stepper_move(PM.dropper, -PM.cfg.jamBackSteps * dir, step_us(PM.cfg.jamRpm10, steps));
+                    PM.recovery_phase = 1;
+                    pm_event(1, "No flow: recovery attempt %d of 3", PM.recovery_attempt);
+                }
+            } else if (!PM.recovery_phase && !busy) {
+                int32_t rpm = PM.dropper == 0 ? PM.cfg.drumRpm10 : PM.cfg.stripRpm10;
+                PM.hal->stepper_move(PM.dropper, 8 * dir, step_us(rpm, steps));
+                PM.steps += 8;
+            }
+        }
+        if (PM.state == PM_RUNNING && !PM.hal->stepper_busy(PM_AXIS_BELT))
+            PM.hal->stepper_move(PM_AXIS_BELT, 64 * PM.cfg.beltDir,
+                                 step_us(PM.cfg.beltRpm10, PM.cfg.beltSteps));
+        break;
+    case PM_FLUSHING: {
+        uint32_t duration = (uint32_t)(PM.dropper == 0 ? PM.cfg.transportAMs : PM.cfg.transportBMs);
+        if (PM.phase == 0 && now - PM.quiet_at >= (uint32_t)PM.cfg.quietMs) {
+            PM.transport_at = now; PM.phase = 1;
+        }
+        if (PM.phase == 1) {
+            if (now - PM.transport_at >= duration) {
+                stop_motors(); finish_order(); // no downstream sensor: never fabricate a second count
+            } else if (!PM.hal->stepper_busy(PM_AXIS_BELT)) {
+                PM.hal->stepper_move(PM_AXIS_BELT, 8 * PM.cfg.beltDir,
+                                     step_us(PM.cfg.beltRpm10, PM.cfg.beltSteps));
+            }
+        }
+        break;
+    }
+    case PM_PAUSED:
+    case PM_FAULT: break;
+    }
+    PM.hal->led(PM.state == PM_FAULT ? (now / 150) % 2 == 0 : true);
 }
 
 // ---------------------------------------------------------------- commands
@@ -432,32 +414,37 @@ const char *pm_order_cancel(uint16_t id) {
 const char *pm_control(const char *action) {
     if (!action) return "Missing action";
     if (strcmp(action, "start") == 0) {
-        if (PM.qlen == 0 && !PM.active) return "The queue is empty";
+        if (PM.active) return "An order is already active";
+        for (int axis = 0; axis < PM_AXIS_COUNT; axis++)
+            if (PM.hal->stepper_busy(axis)) return "A motor is still moving";
+        if (!PM.qlen) return "The queue is empty";
+        for (int axis = 0; axis < PM_AXIS_COUNT; axis++)
+            if (PM.run_dir[axis]) return "Stop the motor test first";
         PM.startReq = true; return NULL;
     }
-    if (strcmp(action, "pause") == 0) {
-        if (!PM.active || PM.state == PM_PAUSED || PM.state == PM_FAULT) return "Nothing is running";
-        PM.pauseReq = true; return NULL;
-    }
-    if (strcmp(action, "resume") == 0) {
-        if (PM.state == PM_PAUSED) { PM.state = PM.resumeTo == PM_FLUSHING ? PM_FLUSHING : PM_RUNNING; PM.phase = PH_DECIDE; pm_event(0, "Resumed"); return NULL; }
-        if (PM.state == PM_FAULT) {
-            if (PM.fault == PM_FAULT_EMPTY)          // what is on the strip was dropped from an empty magazine: do not count it against the refill
-                for (int i = 0; i < PM_MAX_POCKETS; i++) if ((PM.pk[i] & PK_EXPECT) && !(PM.pk[i] & PK_SEEN1)) PM.pk[i] |= PK_DOUBT;
-            PM.fault = PM_FAULT_NONE; PM.consec = 0; beep_stop();
-            PM.state = PM_RUNNING; PM.phase = PH_DECIDE; pm_event(0, "Resumed after a stop");
-            return NULL;
+    if (strcmp(action, "stop") == 0 || strcmp(action, "abort") == 0) {
+        run_stop_all(); stop_motors(); PM.startReq = false;
+        if (PM.active) {
+            PM.abortReq = true; PM.stray++;
+            finish_order();
+            pm_event(1, "Stopped: inspect and clear belt before next order");
         }
-        if (PM.pauseReq) { PM.pauseReq = false; return NULL; }
-        return "The machine is not paused";
-    }
-    if (strcmp(action, "abort") == 0) {
-        if (!PM.active) return "Nothing is running";
-        PM.abortReq = true; PM.pauseReq = false; beep_stop();
-        if (PM.state == PM_PAUSED || PM.state == PM_FAULT) { PM.fault = PM_FAULT_NONE; PM.state = PM_FLUSHING; PM.phase = PH_DECIDE; }
         return NULL;
     }
-    if (strcmp(action, "ack") == 0 || strcmp(action, "mute") == 0) { beep_stop(); return NULL; }
+    if (strcmp(action, "pause") == 0) {
+        if (!PM.active || PM.state == PM_FAULT || PM.state == PM_PAUSED) return "Nothing to pause";
+        stop_motors(); PM.resumeTo = PM.state; PM.state = PM_PAUSED;
+        pm_event(1, "Paused: inspect material before continuing"); return NULL;
+    }
+    if (strcmp(action, "resume") == 0) {
+        if (PM.state != PM_PAUSED || PM.stray) return "Abort and reconcile this batch before restarting";
+        if (PM.hal->ir_level(PM_IR_1) || PM.hal->ir_level(PM_IR_2)) return "Clear exit sensors first";
+        if (PM.resumeTo == PM_FLUSHING || PM.resumeTo == PM_MOVING)
+            return "Transport or box position uncertain: abort and inspect";
+        PM.flow_at = PM.hal->millis(); PM.recovery_phase = 0;
+        PM.state = PM_RUNNING; return NULL;
+    }
+    if (strcmp(action, "ack") == 0 || strcmp(action, "mute") == 0) return NULL;
     return "Unknown action";
 }
 
@@ -487,8 +474,10 @@ const char *pm_load(const char *sku) {
 const char *pm_stock(const char *sku, int32_t value, bool is_delta, const char *reason) {
     pm_sku_t *s = sku_find(sku);
     if (!s) return "Unknown screw type";
-    int32_t after = is_delta ? s->stock + value : value;
-    if (after < 0 || after > 1000000) return "Stock must be between 0 and 1,000,000";
+    if (PM.active) return "Stop the order before changing stock";
+    int64_t sum = is_delta ? (int64_t)s->stock + value : value;
+    if (sum < 0 || sum > 1000000) return "Stock must be between 0 and 1,000,000";
+    int32_t after = (int32_t)sum;
     int32_t delta = after - s->stock;
     s->stock = after;
     move_add(sku, delta, after, (reason && *reason) ? reason : (is_delta ? "Refill" : "Stock count"));
@@ -521,6 +510,8 @@ const char *pm_sku_upsert(const char *id, const char *name, int32_t stock, bool 
 const char *pm_sku_delete(const char *id) {
     pm_sku_t *s = sku_find(id);
     if (!s) return "Unknown screw type";
+    if ((PM.cfg.magazineA > 0 && s == &PM.skus[PM.cfg.magazineA - 1]) ||
+        (PM.cfg.magazineB > 0 && s == &PM.skus[PM.cfg.magazineB - 1])) return "Unassign the magazine before deleting this screw";
     if (strcmp(PM.loaded, id) == 0) return "That screw is in the magazine. Load another one first";
     if (PM.active && strcmp(PM.job.sku, id) == 0) return "That screw is being picked right now";
     for (int i = 0; i < PM.qlen; i++) if (strcmp(PM.queue[i].sku, id) == 0) return "There are waiting orders for that screw";
@@ -531,43 +522,31 @@ const char *pm_sku_delete(const char *id) {
 
 const char *pm_jog(const char *axis, int32_t n) {
     if (!axis) return "Missing axis";
-    bool idle = !PM.active;
-    bool held = PM.state == PM_PAUSED || PM.state == PM_FAULT;
-    if (strcmp(axis, "buzzer") == 0) { beep(2, 100, 100, false); return PM.cfg.buzzer ? NULL : "The buzzer is switched off in the settings"; }
-    if (PM.hal->stepper_busy(PM_AXIS_DRUM) || PM.hal->stepper_busy(PM_AXIS_STRIP)) return "A motor is still moving";
-    if (strcmp(axis, "drum") == 0 || strcmp(axis, "drumfine") == 0) {
-        if (!idle && !held) return "Pause the machine first";
-        if (n == 0 || n > 4096 || n < -4096) return "Step count must be between 1 and 4096";
-        if (axis[4]) { PM.hal->stepper_move(PM_AXIS_DRUM, n * PM.cfg.drumDir, step_us(PM.cfg.drumRpm10, PM.cfg.drumSteps)); return NULL; }
-        if (n > 12 || n < -12) return "Move at most 12 grooves at a time";
-        int32_t total = 0;
-        for (int i = 0; i < (n < 0 ? -n : n); i++) total += slot_steps(&PM.drumAcc, PM.cfg.drumSteps, PM.cfg.grooves);
-        PM.hal->stepper_move(PM_AXIS_DRUM, (n < 0 ? -total : total) * PM.cfg.drumDir, step_us(PM.cfg.drumRpm10, PM.cfg.drumSteps));
-        PM.drumSlots += (uint32_t)n;
+    if (PM.active) return "Stop the order before manual motion";
+    // m1run, m2run, m3run keep that motor turning: n is 1 for forward, -1 for back, 0 to stop
+    if (strlen(axis) == 5 && axis[0] == 'm' && axis[1] >= '1' && axis[1] <= '3' && strcmp(axis + 2, "run") == 0) {
+        int motor = axis[1] - '1';
+        if (n < -1 || n > 1) return "Use 1 for forward, -1 for back, 0 to stop";
+        if (n && PM.hal->stepper_busy(motor) && !PM.run_dir[motor]) return "That motor is still moving";
+        PM.hal->stepper_move(motor, 0, 0);            // stops it, and makes a change of direction take effect at once
+        PM.run_dir[motor] = (int8_t)n; PM.run_at[motor] = PM.hal->millis();
         return NULL;
     }
-    if (strcmp(axis, "strip") == 0 || strcmp(axis, "stripfine") == 0) {
-        if (!idle) return "Jog the strip only when no order is running";
-        if (n == 0 || n > 4096 || n < -4096) return "Step count must be between 1 and 4096";
-        if (axis[5]) { PM.hal->stepper_move(PM_AXIS_STRIP, n * PM.cfg.stripDir, step_us(PM.cfg.stripRpm10, PM.cfg.stripSteps)); return NULL; }
-        if (n > 48 || n < -48) return "Move at most 48 pockets at a time";
-        int32_t total = 0;
-        for (int i = 0; i < (n < 0 ? -n : n); i++) total += slot_steps(&PM.stripAcc, PM.cfg.stripSteps, PM.cfg.teeth);
-        PM.hal->stepper_move(PM_AXIS_STRIP, (n < 0 ? -total : total) * PM.cfg.stripDir, step_us(PM.cfg.stripRpm10, PM.cfg.stripSteps));
-        PM.cycle += (uint32_t)n;
+    for (int motor = 0; motor < PM_AXIS_COUNT; motor++)
+        if (PM.hal->stepper_busy(motor)) return "A motor is still moving";
+    int motor = strcmp(axis, "m1") == 0 ? 0 : strcmp(axis, "m2") == 0 ? 1 : strcmp(axis, "m3") == 0 ? 2 : -1;
+    if (motor >= 0) {
+        if (!n || n < -512 || n > 512) return "Move 1 to 512 half-steps in either direction";
+        int32_t dir, rpm10, steps;
+        axis_drive(motor, &dir, &rpm10, &steps);
+        PM.hal->stepper_move(motor, n * dir, step_us(rpm10, steps));
         return NULL;
-    }
-    if (strcmp(axis, "servo") == 0) {            // n is a bay, 0 to 3
-        if (!idle) return "Move the box only when no order is running";
-        if (n < 0 || n >= PM.cfg.bayCount) return "That bay is switched off in the settings";
-        servo_to(bay_angle((int)n)); return NULL;
     }
     if (strcmp(axis, "servodeg") == 0) {
-        if (!idle) return "Move the box only when no order is running";
         if (n < 0 || n > 180) return "Angle must be 0 to 180";
         servo_to((int)n); return NULL;
     }
-    return "Unknown axis";
+    return "Use m1, m2, m3, m1run, m2run, m3run or servodeg";
 }
 
 const char *pm_config_set(const char *body) {
@@ -604,9 +583,11 @@ static void seed_sku(int i, const char *id, const char *name, int32_t stock, int
 void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
     memset(&PM, 0, sizeof PM);
     PM.hal = hal; PM.sim = simulated;
-    bool ok = saved && saved->magic == PM_PERSIST_MAGIC && saved->size == sizeof(pm_persist_t) && config_check(&saved->cfg) == NULL;
+    bool ok = saved && saved->magic == PM_PERSIST_MAGIC && saved->size == sizeof(pm_persist_t);
     if (ok) {
         PM.cfg = saved->cfg;
+        config_repair(&PM.cfg);
+        if (config_check(&PM.cfg)) pm_config_defaults(&PM.cfg);   // settings that contradict each other: factory settings, but stock and orders are kept
         memcpy(PM.skus, saved->skus, sizeof PM.skus);
         memcpy(PM.hist, saved->hist, sizeof PM.hist);
         PM.histHead = (uint16_t)(saved->histHead % PM_HIST); PM.histCount = saved->histCount > PM_HIST ? PM_HIST : saved->histCount;
@@ -625,8 +606,8 @@ void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
     } else {
         pm_config_defaults(&PM.cfg);
         // The magazine is made for the M4 diameter and takes any length. These are the two the team has.
-        seed_sku(0, "M4x10", "M4 \xC3\x97 10 mm", 20, 5);
-        seed_sku(1, "M4x25", "M4 \xC3\x97 25 mm", 15, 5);
+        seed_sku(0, "M4x10", "M4 x 10 mm", 0, 5);
+        seed_sku(1, "M4x25", "M4 x 25 mm", 0, 5);
         copy(PM.loaded, "M4x10", sizeof PM.loaded);
         PM.nextOrderId = 1;
     }
@@ -634,7 +615,7 @@ void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
     PM.cfgN = 1;
     PM.state = PM_IDLE;
     copy(PM.netMode, "none", sizeof PM.netMode);
-    servo_to(bay_angle(0));
+    PM.dropper = -1; // never command servo motion at boot
     hal->buzzer(false);
     pm_event(0, ok ? "PickMate %s ready" : "PickMate %s ready with factory settings", PM_FW_VERSION);
 }
@@ -663,6 +644,14 @@ void pm_set_net(const char *mode, const char *ip, const char *ssid, const char *
 }
 
 void pm_status(pm_status_t *o) {
+    o->recovery = PM.recovery_phase; o->attempt = PM.recovery_attempt;
+    o->belt_tail_ms = 0;
+    if (PM.state == PM_FLUSHING) {
+        uint32_t duration = (uint32_t)(PM.dropper == 0 ? PM.cfg.transportAMs : PM.cfg.transportBMs);
+        uint32_t elapsed = PM.hal->millis() - PM.transport_at;
+        if (elapsed < duration) o->belt_tail_ms = duration - elapsed;
+    }
+    o->dropper = PM.dropper;
     o->state = PM.state; o->fault = PM.fault; o->wait = PM.wait;
     o->active = PM.active; o->orderId = PM.active ? PM.job.id : 0;
     o->target = PM.active ? PM.job.qty : 0;

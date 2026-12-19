@@ -9,6 +9,8 @@ void core_unlock(void);
 
 // hal_esp.c
 const pm_hal_t *hal_esp_init(void);
+void hal_esp_exit_counts(uint32_t out[2]); // non-consuming totals since boot
+const pm_hal_t *hal_esp_init_view(void); // read existing callbacks; never initialise hardware
 void            hal_esp_sync_config(void);      // call after every pm_tick: sensor settings and the status light
 
 // net.c

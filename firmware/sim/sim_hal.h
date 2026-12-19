@@ -5,7 +5,9 @@
 
 typedef struct {
     // knobs
-    int    tray;            // screws in the tray
+    int    tray;            // screws in magazine A
+    int    magazine_b;      // screws physically in magazine B
+    int    in_transit;      // pieces on the belt, independent of core counters
     double missRate;        // chance that a groove comes round empty
     double ir1Blind;        // chance that IR 1 fails to see a screw
     double ir2Blind;        // chance that IR 2 fails to see a screw

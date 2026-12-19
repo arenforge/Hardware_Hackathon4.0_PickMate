@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define PM_FW_VERSION   "0.1.0"
+#define PM_FW_VERSION   "0.6.1-candidate"
 #define PM_BAYS         4
 #define PM_MAX_SKUS     8
 #define PM_MAX_QUEUE    8
@@ -27,7 +27,7 @@ extern "C" {
 
 // ---------------------------------------------------------------- hardware layer
 // The core never touches a pin. It calls these, and each platform fills them in.
-enum { PM_AXIS_DRUM = 0, PM_AXIS_STRIP = 1 };
+enum { PM_AXIS_DRUM = 0, PM_AXIS_STRIP = 1, PM_AXIS_BELT = 2, PM_AXIS_COUNT = 3 };
 enum { PM_IR_DROP = 0, PM_IR_1 = 1, PM_IR_2 = 2 };   // PM_IR_DROP is the optional sensor at the drum exit
 
 typedef struct {
@@ -59,7 +59,7 @@ typedef struct {
     int32_t irLow;        // 1: sensor output is LOW when it sees a screw
     int32_t dropSensor;   // 1: a third IR sensor sits at the drum exit
     int32_t dropWaitMs;   // how long to wait for that sensor after a drum step
-    int32_t verify;       // 0: trust the drum, 1: IR 1 only, 2: IR 1 and IR 2 must agree
+    int32_t jamShakes;    // back-and-forward shakes in one try to free a stuck screw (the first prototype kept "verify" here; same place, so saved data still fits)
     int32_t retry;        // empty grooves in a row before the machine stops and asks for help
     int32_t settleMs;     // time for the servo to reach a bay
     int32_t bayCount;     // boxes the machine can fill: 1 (a single box, no turning) up to 4 bays on the servo
@@ -68,7 +68,14 @@ typedef struct {
     int32_t servoMaxUs;   // pulse width at 180 degrees
     int32_t buzzer;       // 0: silent
     int32_t autostart;    // 1: a new order starts by itself when the machine is free
-    int32_t hold;         // 1: keep the stepper coils powered between moves
+    int32_t hold;         // legacy byte range; idle coils are always released
+    int32_t beltSteps, beltRpm10, beltDir;
+    int32_t transportAMs, transportBMs;
+    int32_t noFlowMs, quietMs;
+    int32_t magazineA, magazineB; // SKU index + 1, zero means unassigned
+    int32_t irBLow;
+    int32_t jamBackSteps, jamForwardSteps, jamRpm10, jamSettleMs;
+    int32_t sensorActiveMs, sensorClearMs;
 } pm_config_t;
 
 // ---------------------------------------------------------------- data
@@ -112,7 +119,7 @@ typedef enum { PM_FAULT_NONE = 0, PM_FAULT_EMPTY, PM_FAULT_MOTOR } pm_fault_t;
 typedef enum { PM_WAIT_NONE = 0, PM_WAIT_START, PM_WAIT_CHANGEOVER, PM_WAIT_BAYS, PM_WAIT_STOCK } pm_wait_t;
 
 // What is saved to flash. Plain data, no pointers.
-#define PM_PERSIST_MAGIC 0x504D3032u   // "PM02"
+#define PM_PERSIST_MAGIC 0x504D3034u   // PM03: independent belt and magazines
 typedef struct {
     uint32_t    magic;
     uint32_t    size;
@@ -143,7 +150,7 @@ const char *pm_control(const char *action);       // start | pause | resume | ab
 const char *pm_bay_clear(int bay);                // -1: all bays
 const char *pm_load(const char *sku);             // which screw is in the magazine now
 const char *pm_stock(const char *sku, int32_t value, bool is_delta, const char *reason);
-const char *pm_jog(const char *axis, int32_t n);  // drum | strip | servo | buzzer | drumfine | stripfine
+const char *pm_jog(const char *axis, int32_t n);  // m1 | m2 | m3 (n half-steps), m1run | m2run | m3run (n: 1 forward, -1 back, 0 stop), servodeg
 void        pm_set_epoch(uint32_t epoch);
 const char *pm_config_set(const char *json);      // applies every known setting found in a flat JSON object, e.g. {"fast":1}
 const char *pm_sku_upsert(const char *id, const char *name, int32_t stock, bool has_stock, int32_t reorder, bool has_reorder);
@@ -154,6 +161,9 @@ typedef struct {
     pm_state_t state; pm_fault_t fault; pm_wait_t wait;
     bool active; uint16_t orderId; int32_t target, dropped, ir1, ir2, miss, stray; int bay;
     uint32_t cycle; int queueLen;
+    int recovery, attempt;
+    uint32_t belt_tail_ms;
+    int dropper; // 0=A, 1=B, -1=no current source
 } pm_status_t;
 void pm_status(pm_status_t *out);
 const pm_config_t *pm_config(void);

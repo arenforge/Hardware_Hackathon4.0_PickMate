@@ -17,6 +17,16 @@ typedef struct { uint32_t seq, ms; uint8_t level; char text[72]; } pm_event_t;  
 typedef struct {
     const pm_hal_t *hal;
     bool        sim;
+    int         dropper;
+    uint32_t    flow_at, quiet_at, transport_at;
+    bool sensor_raw[2], sensor_armed[2];
+    uint32_t sensor_since[2];
+    int recovery_phase, recovery_attempt;
+    uint32_t recovery_at;
+    int recovery_left;                  // shakes still to do in this try
+    int32_t recovery_from;              // the count when this try began: a higher count means the screw came free
+    int8_t  run_dir[PM_AXIS_COUNT];     // bench test: 1 or -1 while a motor is kept turning, 0 otherwise
+    uint32_t run_at[PM_AXIS_COUNT];     // when that started, so a forgotten test stops by itself
 
     // saved data
     pm_config_t cfg;

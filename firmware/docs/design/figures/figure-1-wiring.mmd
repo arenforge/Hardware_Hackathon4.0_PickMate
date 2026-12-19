@@ -1,0 +1,33 @@
+flowchart LR
+    boot(["Boot / app_main"])
+    gpio_output_12["GPIO Output #40;GPIO 12#41;<br/>pin=12"]
+    gpio_output_41["GPIO Output #40;GPIO 41#41;<br/>pin=41"]
+    gpio_output_42["GPIO Output #40;GPIO 42#41;<br/>pin=42"]
+    lcd("Task lcd")
+    machine("Task machine")
+    pwm_output["PWM Output"]
+    timer_node["Timer"]
+    spi_device["SPI Device"]
+    storage_manager["Storage Manager"]
+    wifi["WiFi"]
+    event_handler["Event Handler"]
+    mqtt["MQTT"]
+    boot -->|spawns| lcd
+    boot -->|spawns| machine
+    lcd -->|drives| gpio_output_41
+    lcd -->|drives| gpio_output_42
+    lcd -->|drives| gpio_output_12
+    boot -->|initializes| pwm_output
+    boot -->|initializes| timer_node
+    boot -->|initializes| spi_device
+    boot -->|initializes| storage_manager
+    boot -->|starts| wifi
+    boot -->|initializes| event_handler
+    boot -->|starts| mqtt
+    machine -->|drives| pwm_output
+    machine -->|drives| timer_node
+    lcd -->|drives| spi_device
+    machine -->|publishes| storage_manager
+    wifi -->|binds| event_handler
+    wifi -->|depends_on| timer_node
+    lcd -->|reads| wifi

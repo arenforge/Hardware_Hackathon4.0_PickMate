@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    participant boot as Boot / app_main
+    participant gpio_output_12 as GPIO Output (GPIO 12)
+    participant gpio_output_41 as GPIO Output (GPIO 41)
+    participant gpio_output_42 as GPIO Output (GPIO 42)
+    participant pwm_output as PWM Output
+    participant spi_device as SPI Device
+    participant lcd
+    participant machine
+    boot->>gpio_output_12: configure pin=12
+    gpio_output_12-->boot: ready or error
+    boot->>gpio_output_41: configure pin=41
+    gpio_output_41-->boot: ready or error
+    boot->>gpio_output_42: configure pin=42
+    gpio_output_42-->boot: ready or error
+    boot->>pwm_output: configure pwm_output
+    pwm_output-->boot: ready or error
+    boot->>spi_device: configure spi_device
+    spi_device-->boot: ready or error
+    boot->>lcd: start lcd_task
+    boot->>machine: start machine_task

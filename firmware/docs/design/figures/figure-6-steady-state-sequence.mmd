@@ -1,0 +1,48 @@
+sequenceDiagram
+  participant Boot as app_main
+  participant NVS as NVS
+  participant HAL as hal_esp
+  participant Core as pm_core
+  participant Machine as machine_task
+  participant Motors as Stepper outputs
+  participant Sensors as IR 1 and IR 2
+  participant Servo as LEDC servo output
+  participant Net as Wi-Fi AP and STA
+  participant Web as HTTP server and API
+  participant LCD as lcd_task
+  participant Screen as LCD renderer
+  participant SPI as SPI2 and ST7735 panel
+
+  Boot->>NVS: nvs_flash_init and load_store state_v6
+  Boot->>HAL: hal_esp_init configures GPIO, LEDC, RMT and IR
+  Boot->>Core: pm_init with HAL and saved state
+  Boot->>Machine: xTaskCreate machine_task
+  Boot->>Net: net_start configures APSTA and publishes network state
+  Boot->>Web: web_start registers API and asset routes
+  Boot->>LCD: lcd_start creates lcd_task
+  loop Every 5 ms
+    Machine->>Core: pm_tick
+    Core->>HAL: stepper, servo and sensor HAL callbacks as machine state requires
+    HAL->>Motors: gpio_set_level step coil patterns
+    Sensors-->>HAL: GPIO interrupt updates and IR levels
+    HAL-->>Core: IR counts, levels and stepper busy state
+    Core-->>Machine: updated machine state
+    Machine->>HAL: hal_esp_sync_config
+    alt Core state is dirty and quiet for over 3000 ms
+      Machine->>Core: pm_export
+      Machine->>NVS: save_store writes state_v6
+    else State is clean or debounce has not elapsed
+      Machine->>Machine: Continue without flash write
+    end
+  end
+  loop Every 150 ms
+    LCD->>Core: Lock and read pm_status, motor and IR snapshot
+    LCD->>Net: net_where for displayed SSID and IP
+    LCD->>Screen: lcd_screen_draw when first frame or view changes
+    opt Frame needs transfer
+      Screen-->>LCD: RGB565 framebuffer
+      LCD->>SPI: spi_device_transmit commands and pixel rows
+      SPI->>SPI: Update ST7735 panel over SPI2
+    end
+  end
+  Web->>Core: pm_api for core-backed HTTP API requests

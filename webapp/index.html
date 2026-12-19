@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PickMate</title>
-<meta name="claude:search" content="PickMate is the control page for a screw picking machine built for a hardware hackathon. You choose a screw and a quantity, queue the order, and watch a drum, a link strip and two IR sensors count the screws into one of four bays. White page, bright green accents, a deep green status bar and steel screws. Without a board it runs a full demo of the machine in the browser.">
+<meta name="description" content="PickMate control page: choose a screw, type a number, and the machine counts exactly that many into the box.">
 <link rel="stylesheet" href="css/theme.css">
 </head>
 <body>
@@ -38,37 +38,20 @@
   </defs>
 </svg>
 
-<div class="bar" id="bar1">
-  <div class="bar-in">
-    <button class="bar-arrow" id="bar1-prev" aria-label="Previous message">&#8249;</button>
-    <p id="bar1-text" aria-live="polite">PickMate: you type the number, it picks exactly that.</p>
-    <button class="bar-arrow" id="bar1-next" aria-label="Next message">&#8250;</button>
-  </div>
-</div>
-
 <header class="head">
   <div class="head-in">
     <a class="logo" href="#pick" aria-label="PickMate home"><span>Pick</span><b>Mate</b></a>
     <nav class="nav" aria-label="Sections">
       <a href="#pick" data-view="pick">Pick</a>
-      <a href="#live" data-view="live">Live line</a>
       <a href="#orders" data-view="orders">Orders</a>
-      <a href="#inventory" data-view="inventory">Inventory</a>
+      <a href="#stock" data-view="stock">Stock</a>
       <a href="#machine" data-view="machine">Machine</a>
     </nav>
-    <div class="head-icons">
-      <a class="conn" id="conn" href="#machine" title="Connection"><i class="dot"></i><span id="conn-text">Starting</span></a>
-      <a class="icon-btn" href="#queue-panel" id="queue-icon" aria-label="Queue">
-        <svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 15h14l1.5 16h-17z"/><path d="M16 15v-2.5a4 4 0 018 0V15"/></svg>
-        <span class="badge" id="queue-badge" hidden>0</span>
-      </a>
-    </div>
+    <a class="conn" id="conn" href="#machine" title="Connection"><i class="dot"></i><span id="conn-text">Searching</span></a>
   </div>
 </header>
 
-<div class="bar bar-status" id="bar2">
-  <div class="bar-in"><span class="bar-arrow"></span><p id="bar2-text" aria-live="polite">Starting up</p><span class="bar-arrow"></span></div>
-</div>
+<div class="status" id="status"><p id="status-text" aria-live="polite">Looking for the machine</p></div>
 
 <main>
 
@@ -81,123 +64,131 @@
       <svg class="s3"><use href="#screw"/></svg>
       <svg class="s4"><use href="#screw"/></svg>
       <svg class="s5"><use href="#screw-top"/></svg>
-      <svg class="s6"><use href="#screw"/></svg>
     </div>
-    <div class="hero-text">
-      <p class="hero-eyebrow">Any M4 length, counted twice</p>
-      <h1 class="hero-solid">Type the number.</h1>
-      <p class="hero-accent">It picks exactly that.</p>
-      <a class="btn btn-primary btn-big" href="#order-form">Pick now</a>
-    </div>
-  </div>
 
-  <div class="wrap">
-    <div class="prompt" id="prompt" hidden></div>
+    <div class="hero-in">
+      <h1 class="headline" id="headline"><span>Type the number.</span> <b>It picks exactly that.</b></h1>
 
-    <div class="cols">
-      <form class="order" id="order-form" autocomplete="off">
-        <h2>New order</h2>
-        <h3>Screw</h3>
-        <div class="cards" id="sku-cards"></div>
+      <div class="stage" id="stage">
+        <div class="stage-main">
 
-        <div class="row2">
-          <div>
-            <h3><label for="qty">Quantity</label></h3>
-            <div class="stepper">
-              <button type="button" id="qty-minus" aria-label="One less">&minus;</button>
-              <input id="qty" type="number" inputmode="numeric" min="1" max="999" value="10">
-              <button type="button" id="qty-plus" aria-label="One more">+</button>
-            </div>
-            <div class="chips" id="qty-chips">
-              <button type="button" data-q="5">5</button><button type="button" data-q="10">10</button><button type="button" data-q="25">25</button><button type="button" data-q="50">50</button><button type="button" data-q="100">100</button>
-            </div>
+          <!-- no machine yet -->
+          <div class="stage-body" id="st-off">
+            <p class="eyebrow">Not connected</p>
+            <h2>Looking for the machine</h2>
+            <p>Join the <b>PickMate</b> Wi-Fi on this device. The page then finds the board by itself at 192.168.4.1.</p>
+            <form class="off-form" id="off-form" autocomplete="off">
+              <label class="field" for="off-base">Or type the board's address
+                <input id="off-base" type="text" placeholder="http://192.168.4.1" spellcheck="false" autocapitalize="off">
+              </label>
+              <button class="btn btn-primary" type="submit">Connect</button>
+            </form>
           </div>
-          <div id="bay-field">
-            <h3>Bay</h3>
-            <div class="seg" id="bay-seg" role="radiogroup" aria-label="Bay">
-              <button type="button" data-bay="-1" class="on">Auto</button><button type="button" data-bay="0">1</button><button type="button" data-bay="1">2</button><button type="button" data-bay="2">3</button><button type="button" data-bay="3">4</button>
+
+          <!-- choose and start -->
+          <form class="stage-body" id="st-form" autocomplete="off" hidden>
+            <div class="note" id="last-result" hidden></div>
+            <div class="step"><span class="step-n">1</span><h2>Which screw?</h2></div>
+            <div class="mags" id="mags"></div>
+
+            <div class="step"><span class="step-n">2</span><h2><label for="qty">How many?</label></h2></div>
+            <div class="qty-row">
+              <div class="stepper">
+                <button type="button" id="qty-minus" aria-label="One less">&minus;</button>
+                <input id="qty" type="number" inputmode="numeric" min="1" max="999" value="10">
+                <button type="button" id="qty-plus" aria-label="One more">+</button>
+              </div>
+              <div class="chips" id="qty-chips">
+                <button type="button" data-q="1">1</button><button type="button" data-q="5">5</button><button type="button" data-q="10">10</button><button type="button" data-q="20">20</button><button type="button" data-q="50">50</button>
+              </div>
             </div>
-            <p class="hint" id="bay-hint">Auto uses the first empty bay.</p>
+
+            <div id="bay-field" hidden>
+              <div class="step"><span class="step-n">3</span><h2>Which section of the box?</h2></div>
+              <div class="seg" id="bay-seg" role="radiogroup" aria-label="Section of the box"></div>
+            </div>
+
+            <button class="btn btn-primary btn-go" type="submit" id="go">Start picking</button>
+            <p class="go-sum" id="go-sum"></p>
+          </form>
+
+          <!-- an order is running -->
+          <div class="stage-body" id="st-live" hidden>
+            <div class="live-top"><p class="eyebrow" id="live-eyebrow"></p><p class="live-time" id="live-time">0:00</p></div>
+            <p class="count"><b id="live-n">0</b><span>of <i id="live-target">0</i></span></p>
+            <div class="progress" aria-hidden="true"><i id="live-bar"></i></div>
+            <p class="phase" id="live-phase" aria-live="polite"></p>
+            <div class="btn-row" id="live-controls"></div>
           </div>
+
+          <!-- the order is finished and the box is waiting to be emptied -->
+          <div class="stage-body" id="st-done" hidden>
+            <div class="done-mark" id="done-mark" aria-hidden="true">
+              <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path class="mark-ok" d="M12 25l8 8 16-18"/><path class="mark-warn" d="M24 11v17M24 37v.5"/></svg>
+            </div>
+            <p class="eyebrow" id="done-eyebrow"></p>
+            <h2 class="done-title" id="done-title"></h2>
+            <p id="done-sub"></p>
+            <div class="btn-row"><button class="btn btn-primary btn-go" type="button" data-clear="-1">The box is emptied, next order</button></div>
+          </div>
+
+          <!-- an order is waiting for something -->
+          <div class="stage-body" id="st-wait" hidden></div>
         </div>
 
-        <h3><label for="note">Label <span class="soft">(optional)</span></label></h3>
-        <input id="note" type="text" maxlength="23" placeholder="For example: Table 12, drone frame">
+        <aside class="stage-side" aria-label="The machine">
+          <svg id="rig" class="rig" viewBox="0 0 520 230" role="img" aria-label="Two magazines drop screws onto a belt. The belt carries them to the box.">
+            <rect class="belt" x="24" y="158" width="380" height="24" rx="12"/>
+            <line class="belt-move" x1="40" y1="163.500" x2="388" y2="163.500"/>
+            <line class="belt-move" x1="388" y1="176.500" x2="40" y2="176.500"/>
+            <g class="roller"><circle cx="36" cy="170" r="6.500"/><path d="M36 165v10"/></g>
+            <g class="roller"><circle cx="392" cy="170" r="6.500"/><path d="M392 165v10"/></g>
+            <text class="rig-cap" x="214" y="210" text-anchor="middle">Belt</text>
 
-        <div class="order-foot">
-          <p class="order-sum" id="order-sum"></p>
-          <button class="btn btn-primary" type="submit" id="order-add">Add to queue</button>
-        </div>
-      </form>
+            <g class="rig-mag" id="rig-a">
+              <path class="hop" d="M62 10h84l-20 88v28H82V98z"/>
+              <text class="hop-l" x="104" y="70" text-anchor="middle">A</text>
+              <g class="motor"><circle cx="142" cy="110" r="13"/><path d="M142 100v20M132 110h20"/></g>
+              <g class="eye"><rect x="72" y="134" width="8" height="12" rx="2"/><rect x="128" y="134" width="8" height="12" rx="2"/><line x1="80" y1="140" x2="128" y2="140"/></g>
+            </g>
+            <g class="rig-mag" id="rig-b">
+              <path class="hop" d="M222 10h84l-20 88v28h-44V98z"/>
+              <text class="hop-l" x="264" y="70" text-anchor="middle">B</text>
+              <g class="motor"><circle cx="302" cy="110" r="13"/><path d="M302 100v20M292 110h20"/></g>
+              <g class="eye"><rect x="232" y="134" width="8" height="12" rx="2"/><rect x="288" y="134" width="8" height="12" rx="2"/><line x1="240" y1="140" x2="288" y2="140"/></g>
+            </g>
 
-      <aside class="panel" id="queue-panel">
-        <h2>Queue</h2>
-        <div id="now"></div>
-        <ol class="queue" id="queue"></ol>
-      </aside>
-    </div>
-
-    <h2 class="sec" id="bays-title">Bays</h2>
-    <div class="bays" id="bays"></div>
-  </div>
-</section>
-
-<!-- ================================================================ LIVE -->
-<section class="view" id="v-live" hidden>
-  <div class="wrap">
-    <div class="live-head">
-      <div>
-        <h1 id="live-title">Live line</h1>
-        <p id="live-sub" class="soft"></p>
+            <g id="rig-bins"></g>
+            <g id="rig-screws"></g>
+          </svg>
+          <ul class="rig-key" id="rig-key"></ul>
+          <div class="sections" id="sections" hidden></div>
+        </aside>
       </div>
-      <div class="controls" id="controls"></div>
     </div>
-
-    <div class="alert" id="live-alert" hidden></div>
-
-    <div class="tiles">
-      <div class="tile"><span>Ordered</span><b id="n-target">0</b></div>
-      <div class="tile tile-accent"><span>IR 1 count</span><b id="n-ir1">0</b></div>
-      <div class="tile tile-accent"><span>IR 2 count</span><b id="n-ir2">0</b></div>
-      <div class="tile"><span>Empty grooves</span><b id="n-miss">0</b></div>
-      <div class="tile"><span>Time</span><b id="n-time">0:00</b></div>
-    </div>
-    <div class="progress" aria-hidden="true"><i id="progress"></i></div>
-    <p class="verdict" id="verdict"></p>
-
-    <div class="line-box"><div class="line-scroll" id="line"></div></div>
-    <ul class="legend">
-      <li><i class="k k1"></i>Dropped, not checked yet</li>
-      <li><i class="k k2"></i>Seen by IR 1</li>
-      <li><i class="k k3"></i>Seen by IR 1 and IR 2</li>
-      <li><i class="k k4"></i>Empty groove</li>
-    </ul>
-
-    <h2 class="sec">What happened</h2>
-    <ul class="log" id="log"></ul>
   </div>
 </section>
 
 <!-- ================================================================ ORDERS -->
 <section class="view" id="v-orders" hidden>
   <div class="wrap">
-    <div class="live-head">
-      <div><h1>Orders</h1><p class="soft">Every finished order, with both sensor counts. The board keeps the last 32.</p></div>
-      <div class="controls"><button class="btn" id="csv-copy">Copy as CSV</button><a class="btn" id="csv-link" href="api/history.csv" hidden>Download CSV</a></div>
+    <div class="page-head">
+      <div><h1>Orders</h1><p>Every finished order. The board keeps the last 32.</p></div>
+      <div class="btn-row"><button class="btn" id="csv-copy" type="button">Copy as CSV</button><a class="btn" id="csv-link" href="api/history.csv" hidden>Download CSV</a></div>
     </div>
     <div class="tiles" id="order-tiles"></div>
     <div class="table-box"><table class="table" id="hist"></table></div>
   </div>
 </section>
 
-<!-- ================================================================ INVENTORY -->
-<section class="view" id="v-inventory" hidden>
+<!-- ================================================================ STOCK -->
+<section class="view" id="v-stock" hidden>
   <div class="wrap">
-    <div class="live-head">
-      <div><h1>Inventory</h1><p class="soft">Stock drops by one for every screw IR 1 counts.</p></div>
-      <div class="controls"><button class="btn btn-primary" id="sku-add">Add a screw</button></div>
+    <div class="page-head">
+      <div><h1>Stock</h1><p>The count drops by one for every screw that leaves a magazine.</p></div>
     </div>
-    <div class="table-box"><table class="table" id="stock"></table></div>
+    <div class="stock-cards" id="stock-cards"></div>
+    <div id="stock-other"></div>
     <h2 class="sec">Stock changes</h2>
     <div class="table-box"><table class="table" id="moves"></table></div>
   </div>
@@ -206,22 +197,51 @@
 <!-- ================================================================ MACHINE -->
 <section class="view" id="v-machine" hidden>
   <div class="wrap">
-    <div class="live-head"><div><h1>Machine</h1><p class="soft" id="about"></p></div></div>
+    <div class="page-head"><div><h1>Machine</h1><p id="about"></p></div></div>
 
+    <h2 class="sec sec-first">Test the parts</h2>
+    <p>Keep a motor turning for as long as you need, or give it one short move. A running motor stops when you press Stop, and by itself after 2 minutes. These work only while no order is running.</p>
+    <div class="grid4" id="test">
+      <div class="panel">
+        <h3>Dropper A <small>motor M1</small></h3>
+        <div class="btn-row"><button class="btn btn-small" type="button" data-run="m1" data-dir="-1">&#9664; Run back</button><button class="btn btn-small" type="button" data-run="m1" data-dir="1">Run forward &#9654;</button></div>
+        <p class="nudge">One short move: <button class="link" type="button" data-jog="m1" data-n="-256">back</button> <button class="link" type="button" data-jog="m1" data-n="256">forward</button></p>
+        <p class="lamp" id="lamp-a"><i></i><span>Sensor A</span></p>
+      </div>
+      <div class="panel">
+        <h3>Dropper B <small>motor M2</small></h3>
+        <div class="btn-row"><button class="btn btn-small" type="button" data-run="m2" data-dir="-1">&#9664; Run back</button><button class="btn btn-small" type="button" data-run="m2" data-dir="1">Run forward &#9654;</button></div>
+        <p class="nudge">One short move: <button class="link" type="button" data-jog="m2" data-n="-256">back</button> <button class="link" type="button" data-jog="m2" data-n="256">forward</button></p>
+        <p class="lamp" id="lamp-b"><i></i><span>Sensor B</span></p>
+      </div>
+      <div class="panel">
+        <h3>Belt <small>motor M3</small></h3>
+        <div class="btn-row"><button class="btn btn-small" type="button" data-run="m3" data-dir="-1">&#9664; Run back</button><button class="btn btn-small" type="button" data-run="m3" data-dir="1">Run forward &#9654;</button></div>
+        <p class="nudge">One short move: <button class="link" type="button" data-jog="m3" data-n="-512">back</button> <button class="link" type="button" data-jog="m3" data-n="512">forward</button></p>
+        <p class="hint">Forward carries screws toward the box.</p>
+      </div>
+      <div class="panel">
+        <h3>Sorting box <small>servo</small></h3>
+        <div class="servo-row"><input id="servo-deg" type="number" inputmode="numeric" min="0" max="180" value="90" aria-label="Servo angle in degrees"><button class="btn btn-small" id="servo-go" type="button">Move</button></div>
+        <div class="btn-row" id="servo-bays"></div>
+      </div>
+    </div>
+    <div class="btn-row"><button class="btn btn-danger" id="stop-all" type="button">Stop all motors</button></div>
+
+    <h2 class="sec">Connection</h2>
     <div class="grid2">
       <div class="panel">
-        <h2>Connection</h2>
+        <h3>Board</h3>
         <p id="conn-long"></p>
         <label class="field" for="base">Board address
           <input id="base" type="text" placeholder="http://192.168.4.1" spellcheck="false" autocapitalize="off">
         </label>
-        <p class="hint">Join the PickMate Wi-Fi and the board is at 192.168.4.1. On your own Wi-Fi it also answers at pickmate.local.</p>
-        <div class="btn-row"><button class="btn btn-primary" id="conn-go">Connect</button><button class="btn" id="conn-demo">Use the demo</button></div>
+        <p class="hint">Join the PickMate Wi-Fi and the board is at 192.168.4.1.</p>
+        <div class="btn-row"><button class="btn btn-primary" id="conn-go" type="button">Connect</button></div>
       </div>
-
       <div class="panel" id="wifi-panel">
-        <h2>Wi-Fi</h2>
-        <p id="wifi-now" class="soft">Wi-Fi is set on the board itself. Connect to a board to change it.</p>
+        <h3>Wi-Fi</h3>
+        <p id="wifi-now">Wi-Fi is set on the board itself. Connect to a board to change it.</p>
         <form id="wifi-form" hidden autocomplete="off">
           <label class="field" for="wifi-ssid">Network name<input id="wifi-ssid" type="text" maxlength="32" spellcheck="false" autocapitalize="off"></label>
           <label class="field" for="wifi-pass">Password<input id="wifi-pass" type="password" maxlength="63"></label>
@@ -230,32 +250,15 @@
       </div>
     </div>
 
-    <h2 class="sec">Move by hand</h2>
-    <p class="soft">For lining things up. The strip and the box only move when no order is running.</p>
-    <div class="grid3" id="jog">
-      <div class="panel">
-        <h3>Drum</h3>
-        <div class="btn-row"><button class="btn" data-jog="drum" data-n="-1">&minus;1 groove</button><button class="btn" data-jog="drum" data-n="1">+1 groove</button></div>
-        <div class="btn-row"><button class="btn btn-small" data-jog="drumfine" data-n="-16">&minus;16 steps</button><button class="btn btn-small" data-jog="drumfine" data-n="16">+16 steps</button></div>
-      </div>
-      <div class="panel">
-        <h3>Strip</h3>
-        <div class="btn-row"><button class="btn" data-jog="strip" data-n="-1">&minus;1 pocket</button><button class="btn" data-jog="strip" data-n="1">+1 pocket</button></div>
-        <div class="btn-row"><button class="btn btn-small" data-jog="stripfine" data-n="-16">&minus;16 steps</button><button class="btn btn-small" data-jog="stripfine" data-n="16">+16 steps</button></div>
-      </div>
-      <div class="panel">
-        <h3>Box and buzzer</h3>
-        <div class="btn-row" id="jog-bays"><button class="btn btn-small" data-jog="servo" data-n="0">Bay 1</button><button class="btn btn-small" data-jog="servo" data-n="1">Bay 2</button><button class="btn btn-small" data-jog="servo" data-n="2">Bay 3</button><button class="btn btn-small" data-jog="servo" data-n="3">Bay 4</button></div>
-        <div class="btn-row"><button class="btn btn-small" data-jog="buzzer" data-n="1">Test the buzzer</button></div>
-      </div>
-    </div>
-
     <h2 class="sec">Settings</h2>
-    <p class="soft">Saved on the board. They can be changed only while no order is running.</p>
+    <p>Saved on the board. They can be changed only while no order is running.</p>
     <form id="cfg-form" autocomplete="off">
-      <div class="grid2" id="cfg"></div>
+      <div id="cfg"></div>
       <div class="btn-row cfg-foot"><button class="btn btn-primary" type="submit">Save settings</button><button class="btn" type="button" id="cfg-reset">Back to factory settings</button></div>
     </form>
+
+    <h2 class="sec">What happened</h2>
+    <ul class="log" id="log"></ul>
   </div>
 </section>
 
@@ -265,26 +268,23 @@
   <div class="wrap">
     <p><span class="logo logo-small"><span>Pick</span><b>Mate</b></span></p>
     <p>Team Proto_Forge, Hardware Hackathon 4.0. Problem 09: automated packaging for mass production.</p>
-    <p class="soft" id="foot-fw"></p>
+    <p id="foot-fw"></p>
   </div>
 </footer>
 
-<a class="bubble" id="bubble" href="#live" aria-label="Open the live line">
-  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M8 5l11 7-11 7z"/></svg>
-  <span id="bubble-text" hidden></span>
-</a>
+<a class="bubble" id="bubble" href="#pick" hidden><span id="bubble-text"></span></a>
 
-<button class="sidetab" id="bench-tab" hidden>Test bench</button>
+<button class="sidetab" id="bench-tab" type="button" hidden>Test bench</button>
 <aside class="drawer" id="bench" hidden aria-label="Test bench">
-  <div class="drawer-head"><h2>Test bench</h2><button class="x" id="bench-close" aria-label="Close">&times;</button></div>
-  <p class="soft">This is a pretend machine, so you can break it on purpose and watch the firmware react.</p>
-  <h3>Magazine</h3>
+  <div class="drawer-head"><h2>Test bench</h2><button class="x" id="bench-close" type="button" aria-label="Close">&times;</button></div>
+  <p>This is the laptop simulator: a pretend machine, so you can break it on purpose and watch the firmware react.</p>
+  <h3>Magazine A</h3>
   <p id="bench-tray"></p>
-  <div class="btn-row"><button class="btn btn-small" id="bench-empty">Empty the magazine</button><button class="btn btn-small" id="bench-fill">Refill it</button></div>
+  <div class="btn-row"><button class="btn btn-small" id="bench-empty" type="button">Empty it</button><button class="btn btn-small" id="bench-fill" type="button">Refill it</button></div>
   <h3>Faults</h3>
-  <label class="slider" for="bench-miss">Grooves that come round empty <output id="bench-miss-o">0%</output><input data-live id="bench-miss" type="range" min="0" max="60" step="5" value="0"></label>
-  <label class="slider" for="bench-ir1">Screws IR 1 fails to see <output id="bench-ir1-o">0%</output><input data-live id="bench-ir1" type="range" min="0" max="50" step="5" value="0"></label>
-  <label class="slider" for="bench-ir2">Screws IR 2 fails to see <output id="bench-ir2-o">0%</output><input data-live id="bench-ir2" type="range" min="0" max="50" step="5" value="0"></label>
+  <label class="slider" for="bench-miss">Screws that get stuck in the dropper <output id="bench-miss-o">0%</output><input id="bench-miss" type="range" min="0" max="95" step="5" value="0"></label>
+  <label class="slider" for="bench-ir1">Screws sensor A fails to see <output id="bench-ir1-o">0%</output><input id="bench-ir1" type="range" min="0" max="50" step="5" value="0"></label>
+  <label class="slider" for="bench-ir2">Screws sensor B fails to see <output id="bench-ir2-o">0%</output><input id="bench-ir2" type="range" min="0" max="50" step="5" value="0"></label>
   <h3>Speed</h3>
   <div class="seg" id="bench-speed"><button type="button" data-s="1" class="on">1&times;</button><button type="button" data-s="2">2&times;</button><button type="button" data-s="5">5&times;</button><button type="button" data-s="10">10&times;</button></div>
   <h3>What really fell into the box</h3>
@@ -303,6 +303,5 @@
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="js/app.js"></script>
-<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input:not([data-live]),textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
 </html>

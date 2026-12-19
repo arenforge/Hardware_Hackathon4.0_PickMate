@@ -14,3 +14,8 @@ firmware/sim/*.dat
 pickmate.zip
 firmware/sim/lcd_preview
 firmware/sim/lcd-*.ppm
+# FirmGen working data and uploads (generated; not part of the project)
+firmware/.firmgen/
+firmware/.craftif/
+firmware/.refact/
+sources/

@@ -10,7 +10,8 @@ belt. An FC-51 IR sensor at each dropper exit counts every screw that leaves. Th
 carries the screws to a sorting box turned by a servo. Everything runs from one carrier PCB with
 the Glyph S3 Lucid plugged in, plus three ULN2003 stepper driver boards.
 
-CAD source files go in [`cad/`](cad/).
+The CAD files for every printed and laser-cut part are in [`cad/`](cad/README.md): STEP and STL for
+the 15 printed parts, DXF and STEP for the MDF side plates and the acrylic dropper covers.
 
 ## Carrier PCB (v2)
 
@@ -101,7 +102,8 @@ As a spreadsheet: [`pcb/PickMate_PCB_BOM.csv`](pcb/PickMate_PCB_BOM.csv).
 
 | Path | What it is |
 | --- | --- |
-| [`pcb/PickMate_Gerbers.zip`](pcb/PickMate_Gerbers.zip) | Send this to the fab: Gerber RS-274X + Excellon drill, in mm. |
+| [`pcb/Gerbers/`](pcb/Gerbers/) | The Gerber files (RS-274X) and the Excellon drill file, in mm. |
+| [`pcb/PickMate_Gerbers.zip`](pcb/PickMate_Gerbers.zip) | The same files zipped, to send to the fab. |
 | [`pcb/KiCad/`](pcb/KiCad/) | KiCad 7+ project (`PickMate.kicad_pro`), with the custom Lucid socket and USB-C breakout footprints. |
 | [`pcb/Docs/PickMate_schematic.pdf`](pcb/Docs/PickMate_schematic.pdf) | Schematic. |
 | [`pcb/Docs/`](pcb/Docs/) | Top and bottom layout PDFs, pick-and-place CSV, DRC report, schematic preview. |

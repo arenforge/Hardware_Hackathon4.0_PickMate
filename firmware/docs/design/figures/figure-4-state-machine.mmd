@@ -1,0 +1,61 @@
+flowchart LR
+    state_entry(("lcd_task entry<br/>start of cycle"))
+    state_f1("Task lcd_task<br/>main/lcd.c:72")
+    state_f2("heap_caps_malloc#40;LCD_W * LCD_H * 2#41;<br/>main/lcd.c:74")
+    state_f3{"#40;!fb #124;#124; !panel_init#40;#41;#41; — main/lcd.c:75"}
+    state_f4(("ESP_LOGW#40;TAG#41;<br/>main/lcd.c:75"))
+    state_f5("vTaskDelete#40;NULL#41;<br/>main/lcd.c:75")
+    state_f6("Loop forever<br/>main/lcd.c:78")
+    state_f7("memset#40;&now#41;<br/>main/lcd.c:79")
+    state_f8("core_lock#40;#41;<br/>main/lcd.c:80")
+    state_f9("pm_status#40;&now.st#41;<br/>main/lcd.c:81")
+    state_f10("hal_esp_init_view#40;#41;<br/>main/lcd.c:83")
+    state_f11("Loop while axis #lt; 3<br/>main/lcd.c:84")
+    state_f12("stepper_busy#40;axis#41;<br/>main/lcd.c:84")
+    state_f13("ir_level#40;PM_IR_1#41;<br/>main/lcd.c:85")
+    state_f14("ir_level#40;PM_IR_2#41;<br/>main/lcd.c:86")
+    state_f15("hal_esp_exit_counts#40;now.exit_count#41;<br/>main/lcd.c:87")
+    state_f16("strlcpy#40;now.loaded#41;<br/>main/lcd.c:88")
+    state_f17("pm_loaded#40;#41;<br/>main/lcd.c:88")
+    state_f18("pm_config#40;#41;<br/>main/lcd.c:89")
+    state_f19("pm_hist_at#40;0#41;<br/>main/lcd.c:90")
+    state_f20{"#40;h#41; — main/lcd.c:91"}
+    state_f21("core_unlock#40;#41;<br/>main/lcd.c:92")
+    state_f22("net_where#40;now.ssid#41;<br/>main/lcd.c:94")
+    state_f23{"#40;first #124;#124; memcmp#40;&now, &shown, sizeof n… — main/lcd.c:95"}
+    state_f24("lcd_screen_diagnostic#40;fb#41;<br/>main/lcd.c:97")
+    state_f25("lcd_screen_draw#40;fb#41;<br/>main/lcd.c:99")
+    state_f26("show#40;fb#41;<br/>main/lcd.c:101")
+    state_f27{"#40;first#41; — main/lcd.c:103"}
+    state_f28("gpio_set_level#40;PIN_LCD_BL#41;<br/>main/lcd.c:103")
+    state_f29("vTaskDelay#40;pdMS_TO_TICKS#40;150#41;#41;<br/>main/lcd.c:105")
+    state_entry --> state_f1
+    state_f1 --> state_f2
+    state_f2 --> state_f3
+    state_f3 -->|yes| state_f4
+    state_f4 --> state_f5
+    state_f5 --> state_f6
+    state_f6 --> state_f7
+    state_f7 --> state_f8
+    state_f8 --> state_f9
+    state_f9 --> state_f10
+    state_f10 --> state_f11
+    state_f11 --> state_f12
+    state_f12 --> state_f13
+    state_f13 --> state_f14
+    state_f14 --> state_f15
+    state_f15 --> state_f16
+    state_f16 --> state_f17
+    state_f17 --> state_f18
+    state_f18 --> state_f19
+    state_f19 --> state_f20
+    state_f20 --> state_f21
+    state_f21 --> state_f22
+    state_f22 --> state_f23
+    state_f23 -->|yes| state_f24
+    state_f24 --> state_f25
+    state_f25 --> state_f26
+    state_f26 --> state_f27
+    state_f27 -->|yes| state_f28
+    state_f28 --> state_f29
+    state_f29 -.->|next cycle| state_entry

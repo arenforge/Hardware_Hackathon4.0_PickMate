@@ -1,4 +1,9 @@
-# Wiring and first run
+# Wiring and first run (first prototype)
+
+> **This page describes the first prototype**: one drum, a link strip, two IR sensors in a row and
+> a buzzer, wired by hand. It is kept for history. The current machine (v6) plugs into carrier
+> PCB v2, with different pins: see [`hardware/README.md`](../hardware/README.md) for its wiring and
+> assembly, and the first-run steps in the main [`README.md`](../README.md#put-it-on-the-board).
 
 ## Pins (Glyph S3 Lucid)
 

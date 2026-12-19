@@ -25,7 +25,7 @@ static void command(uint8_t cmd, const uint8_t *args, size_t n) { send(false, &c
 
 static bool panel_init(void) {
     const spi_bus_config_t bus = { .sclk_io_num = PIN_LCD_SCK, .mosi_io_num = PIN_LCD_MOSI, .miso_io_num = -1, .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = LCD_W * LCD_H * 2 };
-    const spi_device_interface_config_t cfg = { .clock_speed_hz = 20 * 1000 * 1000, .mode = 0, .spics_io_num = PIN_LCD_CS, .queue_size = 1 };
+    const spi_device_interface_config_t cfg = { .clock_speed_hz = LCD_SPI_HZ, .mode = 0, .spics_io_num = PIN_LCD_CS, .queue_size = 1 };
     if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK || spi_bus_add_device(SPI2_HOST, &cfg, &dev) != ESP_OK) return false;
     const gpio_config_t io = { .pin_bit_mask = 1ULL << PIN_LCD_DC | 1ULL << PIN_LCD_RST | 1ULL << PIN_LCD_BL, .mode = GPIO_MODE_OUTPUT };
     gpio_config(&io);
@@ -60,8 +60,13 @@ static bool panel_init(void) {
 static void show(const uint8_t *fb) {
     const uint16_t x0 = LCD_X_OFFSET, x1 = LCD_X_OFFSET + LCD_W - 1, y0 = LCD_Y_OFFSET, y1 = LCD_Y_OFFSET + LCD_H - 1;
     command(0x2A, (const uint8_t[]){ (uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1 }, 4);
-    command(0x2B, (const uint8_t[]){ (uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1 }, 4);
-    command(0x2C, fb, LCD_W * LCD_H * 2);
+    // Explicit row windows isolate panel auto-wrap from framebuffer geometry.
+    (void)y1;
+    for (unsigned row = 0; row < LCD_H; row++) {
+        const uint16_t y = (uint16_t)(y0 + row);
+        command(0x2B, (const uint8_t[]){ (uint8_t)(y >> 8), (uint8_t)y, (uint8_t)(y >> 8), (uint8_t)y }, 4);
+        command(0x2C, fb + row * LCD_W * 2, LCD_W * 2);
+    }
 }
 
 static void lcd_task(void *arg) {
@@ -74,15 +79,25 @@ static void lcd_task(void *arg) {
         memset(&now, 0, sizeof now);            // so that two equal views are equal byte for byte
         core_lock();
         pm_status(&now.st);
+        now.commissioning = false;
+        const pm_hal_t *hal = hal_esp_init_view();
+        for (int axis = 0; axis < 3; axis++) now.motor_busy[axis] = hal->stepper_busy(axis);
+        now.exit_active[0] = hal->ir_level(PM_IR_1);
+        now.exit_active[1] = hal->ir_level(PM_IR_2);
+        hal_esp_exit_counts(now.exit_count);
         strlcpy(now.loaded, pm_loaded(), sizeof now.loaded);
         now.bays = (int)pm_config()->bayCount;
         const pm_hist_t *h = pm_hist_at(0);
         if (h) { now.has_last = true; now.last = *h; }
         core_unlock();
-        now.st.cycle = 0; now.st.dropped = 0; now.st.ir2 = 0; now.st.miss = 0; now.st.stray = 0; now.st.queueLen = 0;   // not on the screen
+        // Retain the full status snapshot for live order rendering.
         net_where(now.ssid, sizeof now.ssid, now.ip, sizeof now.ip);
         if (first || memcmp(&now, &shown, sizeof now)) {
+#if LCD_DIAGNOSTIC
+            lcd_screen_diagnostic(fb);
+#else
             lcd_screen_draw(fb, &now);
+#endif
             show(fb);
             shown = now;
             if (first) { gpio_set_level(PIN_LCD_BL, LCD_BL_ON_LEVEL); first = false; }   // light up only once there is a picture
