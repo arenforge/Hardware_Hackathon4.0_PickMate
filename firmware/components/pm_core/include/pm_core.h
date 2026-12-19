@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define PM_FW_VERSION   "0.6.1-candidate"
+#define PM_FW_VERSION   "0.6.3-candidate"
 #define PM_BAYS         4
 #define PM_MAX_SKUS     8
 #define PM_MAX_QUEUE    8
@@ -28,7 +28,7 @@ extern "C" {
 // ---------------------------------------------------------------- hardware layer
 // The core never touches a pin. It calls these, and each platform fills them in.
 enum { PM_AXIS_DRUM = 0, PM_AXIS_STRIP = 1, PM_AXIS_BELT = 2, PM_AXIS_COUNT = 3 };
-enum { PM_IR_DROP = 0, PM_IR_1 = 1, PM_IR_2 = 2 };   // PM_IR_DROP is the optional sensor at the drum exit
+enum { PM_IR_DROP = 0, PM_IR_1 = 1, PM_IR_2 = 2 };   // the three sensor headers: PM_IR_1 is IR1 (J5), PM_IR_2 is IR2 (J6), PM_IR_DROP is IR3 (J7)
 
 typedef struct {
     void     (*stepper_move)(int axis, int32_t steps, uint32_t step_us); // start a move and return at once
@@ -52,12 +52,12 @@ typedef struct {
     int32_t stripRpm10;   // strip speed, rpm x 10
     int32_t drumDir;      // 1 or -1
     int32_t stripDir;     // 1 or -1
-    int32_t fast;         // 1: drum and strip move together
+    int32_t sensorA;      // sensor header magazine A counts with: 1, 2 or 3; 0 is its own, IR1; 4 is no sensor, count by the dropper's turns (the first prototype kept "fast" here)
     int32_t d1;           // pockets from the drop point to IR 1
     int32_t d2;           // pockets from the drop point to IR 2
     int32_t dEnd;         // pockets from the drop point to the end of the strip
     int32_t irLow;        // 1: sensor output is LOW when it sees a screw
-    int32_t dropSensor;   // 1: a third IR sensor sits at the drum exit
+    int32_t sensorB;      // sensor header magazine B counts with: 1, 2 or 3; 0 is its own, IR2 (was "dropSensor")
     int32_t dropWaitMs;   // how long to wait for that sensor after a drum step
     int32_t jamShakes;    // back-and-forward shakes in one try to free a stuck screw (the first prototype kept "verify" here; same place, so saved data still fits)
     int32_t retry;        // empty grooves in a row before the machine stops and asks for help
@@ -167,6 +167,8 @@ typedef struct {
 } pm_status_t;
 void pm_status(pm_status_t *out);
 const pm_config_t *pm_config(void);
+bool               pm_eye(int dropper);                  // does that magazine's sensor see something right now (relative to its learned resting reading)
+int                pm_sensor_of(int dropper);            // PM_IR_1, PM_IR_2 or PM_IR_DROP: the sensor header that magazine counts with. -1: it runs without a sensor
 const pm_sku_t    *pm_sku_find(const char *id);
 const pm_bay_t    *pm_bay(int bay);                       // NULL if there is no such bay
 const char        *pm_loaded(void);                       // code of the screw in the magazine, "" if none

@@ -117,10 +117,15 @@ const RESULT = {
   mismatch: ['Recount needed', 'bad'], aborted: ['Stopped early', 'warn'],
 };
 const LET = ['A', 'B'];
+// What each magazine's own sensor sees right now, whichever header it is plugged into.
+const eyes = m => m.eye || [m.ir[1], m.ir[2]];
+// True when that magazine is set to run without a sensor and count by the turns of its dropper.
+const blind = i => !!C && C.cfg[i === 0 ? 'sensorA' : 'sensorB'] === 4;
 // Which screw each magazine holds. The settings store it as a position in the screw list, counted from 1.
 function magazines(s) {
   const c = C ? C.cfg : { magazineA: 1, magazineB: 2 };
-  return [c.magazineA, c.magazineB].map((n, i) => ({ i, L: LET[i], sku: n > 0 ? s.skus[n - 1] || null : null }));
+  const at = n => s.skus.find(k => k.slot === n - 1) || (s.skus.length && s.skus[0].slot === undefined ? s.skus[n - 1] : null) || null;
+  return [c.magazineA, c.magazineB].map((n, i) => ({ i, L: LET[i], sku: n > 0 ? at(n) : null }));
 }
 function magOf(s, id) { const m = magazines(s).find(x => x.sku && x.sku.id === id); return m ? m.L : ''; }
 const skuName = id => { const k = S && S.skus.find(x => x.id === id); return k ? k.name : (id || 'nothing'); };
@@ -284,13 +289,14 @@ function renderLive(s, prev) {
   $('#live-bar').style.width = pct(m.ir1, m.target) + '%';
 
   let phase;
-  if (m.state === 'fault') phase = faultText(s) + ' Stop this order, fix it, then start a new one.';
+  if (m.state === 'fault') phase = faultText(s) + ' Stop this order, fix it, then start a new one.' +
+    (m.fault === 'empty' ? ' If its sensor is not connected, set that magazine to No sensor under Machine, Settings, Exit sensors.' : '');
   else if (m.state === 'paused') phase = 'Paused. Press Resume to carry on.';
   else if (m.state === 'moving') phase = 'Getting the box ready.';
   else if (m.state === 'flushing') phase = 'All ' + m.target + ' counted. The belt is carrying the last ones to the box: ' + tailSecs(m) + ' s.';
   else if (m.recovery) phase = 'No screw for a moment. Backing up to free it: try ' + m.attempt + ' of 3.';
   else if (slow) phase = 'Waiting for the next screw from magazine ' + L + '.' + (m.attempt ? ' Tried to free it ' + m.attempt + ' of 3 times.' : '');
-  else phase = 'Magazine ' + L + ' is dropping screws one at a time. Each one is counted as it leaves.';
+  else phase = 'Magazine ' + L + ' is dropping screws one at a time. ' + (blind(m.dropper) ? 'No sensor on this magazine: counting by the turns of the dropper.' : 'Each one is counted as it leaves.');
   text($('#live-phase'), phase);
 
   const B = (label, a, cls) => '<button class="btn ' + (cls || '') + '" type="button" data-act="' + a + '">' + label + '</button>';
@@ -311,7 +317,7 @@ function renderDone(s) {
     : res === 'aborted' ? 'Stopped at ' + b.qty + ' of ' + ordered
     : res === 'short' ? 'Only ' + b.qty + ' of ' + ordered + ' came out'
     : res === 'over' ? b.qty + ' counted, ' + ordered + ' ordered' : 'The count is uncertain');
-  text($('#done-sub'), good ? 'Counted one at a time as they left the magazine' + (h ? ', in ' + dur(h.seconds) : '') + '. Take them out of the box.'
+  text($('#done-sub'), good ? (blind(L === 'B' ? 1 : 0) ? 'Counted by the turns of the dropper, with no sensor' : 'Counted one at a time as they left the magazine') + (h ? ', in ' + dur(h.seconds) : '') + '. Take them out of the box.'
     : res === 'aborted' ? 'Take them out of the box and clear the belt before the next order.'
     : 'Count the box by hand, then clear the belt before the next order.');
   $('#done-mark').className = 'done-mark' + (good ? '' : ' is-warn');
@@ -331,9 +337,10 @@ function renderWait(s) {
     why = 'No magazine is set to hold ' + name + '.';
     btn = '<a class="btn btn-go" href="#machine">Open the settings</a>';
   } else {
-    const blocked = m.ir[1] ? 'A' : m.ir[2] ? 'B' : '';
-    why = blocked ? 'Something is in front of sensor ' + blocked + '. Clear it, then press Start.' : 'Ready when you are.';
-    btn = '<button class="btn btn-primary btn-go" type="button" data-act="start">Start</button>';
+    const blocked = eyes(m)[0] ? 'A' : eyes(m)[1] ? 'B' : '';
+    why = blocked ? 'Sensor ' + blocked + ' sees something. Clear it, then press Start. If that sensor is not connected, run without it.' : 'Ready when you are.';
+    btn = '<button class="btn btn-primary btn-go" type="button" data-act="start">Start</button>' +
+      (blocked ? '<button class="btn" type="button" data-nosensor="' + (blocked === 'A' ? 0 : 1) + '">Sensor ' + blocked + ' is not connected</button>' : '');
   }
   html($('#st-wait'),
     '<p class="eyebrow">Order #' + q.id + ' is waiting</p>' +
@@ -387,7 +394,7 @@ function renderRig(s, prev, show) {
     g.classList.toggle('wait', mine && m.state === 'paused');
     g.classList.toggle('bad', mine && m.state === 'fault');
     g.classList.toggle('hold', mine && (m.state === 'moving' || m.state === 'flushing'));
-    $('.eye', g).classList.toggle('on', !!(m && m.ir[i + 1]));
+    $('.eye', g).classList.toggle('on', !!(m && eyes(m)[i]));
   });
 
   // the box: one bin, or one per section with the section in use marked
@@ -435,19 +442,25 @@ function renderStock() {
   if (!S) return;
   const mags = magazines(S), used = mags.filter(x => x.sku).map(x => x.sku.id);
   html($('#stock-cards'), mags.map(x => {
-    if (!x.sku) return '<div class="panel stock-card"><p class="eyebrow">Magazine ' + x.L + '</p><p>Not in use. Choose a screw for it under Machine, Settings.</p></div>';
+    if (!x.sku) return '<div class="panel stock-card"><div class="stock-top"><span class="mag-l">' + x.L + '</span><div><p class="eyebrow">Magazine ' + x.L + '</p><h2>No screw set</h2></div></div>' +
+      '<p class="hint">Choose the screw this magazine holds, so the Pick page can offer it.</p>' +
+      '<div class="btn-row"><button class="btn btn-primary btn-small" type="button" data-mag="' + x.i + '">Choose a screw</button></div></div>';
     const k = x.sku, id = esc(k.id);
     return '<div class="panel stock-card"><div class="stock-top"><span class="mag-l">' + x.L + '</span><div><p class="eyebrow">Magazine ' + x.L + '</p><h2>' + esc(k.name) + '</h2></div>' + stockTag(k) + '</div>' +
       '<p class="stock-n">' + k.stock + '<span> in stock</span></p>' +
       '<p class="hint">Warns at ' + k.reorder + ' &middot; ' + k.picked + ' picked so far</p>' +
       '<div class="btn-row"><button class="btn btn-primary btn-small" type="button" data-refill="' + id + '">Add screws</button>' +
       '<button class="btn btn-small" type="button" data-setstock="' + id + '">Set the count</button>' +
-      '<button class="btn btn-small" type="button" data-edit="' + id + '">Rename</button></div></div>';
+      '<button class="btn btn-small" type="button" data-edit="' + id + '">Rename</button>' +
+      '<button class="btn btn-small" type="button" data-mag="' + x.i + '">Change screw</button></div></div>';
   }).join(''));
   const other = S.skus.filter(k => used.indexOf(k.id) < 0);
-  html($('#stock-other'), other.length ? '<h2 class="sec">Not in a magazine</h2><div class="table-box"><table class="table"><thead><tr><th>Screw</th><th class="num">In stock</th><th>Change</th></tr></thead><tbody>' +
-    other.map(k => '<tr><td class="strong">' + esc(k.name) + '</td><td class="num">' + k.stock + '</td><td><div class="acts"><button class="link" type="button" data-setstock="' + esc(k.id) + '">Set the count</button><button class="link" type="button" data-edit="' + esc(k.id) + '">Rename</button></div></td></tr>').join('') +
-    '</tbody></table></div>' : '');
+  html($('#stock-other'), '<h2 class="sec">Other screw types</h2>' +
+    (other.length ? '<div class="table-box"><table class="table"><thead><tr><th>Screw</th><th class="num">In stock</th><th>Change</th></tr></thead><tbody>' +
+      other.map(k => '<tr><td class="strong">' + esc(k.name) + '</td><td class="num">' + k.stock + '</td><td><div class="acts">' +
+        '<button class="link" type="button" data-setstock="' + esc(k.id) + '">Set the count</button><button class="link" type="button" data-edit="' + esc(k.id) + '">Rename</button>' +
+        '<button class="link" type="button" data-del="' + esc(k.id) + '">Remove</button></div></td></tr>').join('') + '</tbody></table></div>'
+      : '<p>None yet. Add a screw type, then put it in a magazine with Change screw.</p>'));
   html($('#moves'), '<thead><tr><th>When</th><th>Screw</th><th class="num">Change</th><th class="num">Stock after</th><th>Why</th></tr></thead><tbody>' +
     (H.moves.map(v => '<tr><td>' + (clock(v.epoch) || 'Clock not set') + '</td><td>' + esc(skuName(v.sku)) + '</td><td class="num strong">' + (v.delta > 0 ? '+' : '') + v.delta + '</td><td class="num">' + v.after + '</td><td>' + esc(v.reason) + '</td></tr>').join('') ||
       '<tr><td colspan="5">No stock changes yet.</td></tr>') + '</tbody>');
@@ -455,15 +468,18 @@ function renderStock() {
 
 // ================================================================ machine view
 const YN = { 0: 'No', 1: 'Yes' }, DIR = { 1: 'Forward', '-1': 'Reversed' };
+const NONE = 'No sensor: count by the turns of the dropper';
+const HDR_A = { 0: 'IR1 header (J5)', 2: 'IR2 header (J6)', 3: 'IR3 header (J7)', 4: NONE }, HDR_B = { 0: 'IR2 header (J6)', 1: 'IR1 header (J5)', 3: 'IR3 header (J7)', 4: NONE };
 // [title, [[setting, label, hint, choices]]]. choices 'sku' lists the screws.
 const CFG = [
-  ['Magazines', [['magazineA', 'Magazine A holds', '', 'sku'], ['magazineB', 'Magazine B holds', '', 'sku']]],
-  ['Dropper A (motor M1)', [['drumRpm10', 'Speed', 'In tenths of a turn per minute: 100 is 10 rpm'], ['drumDir', 'Direction', '', DIR], ['drumSteps', 'Steps per turn', '4096 for a 28BYJ-48']]],
-  ['Dropper B (motor M2)', [['stripRpm10', 'Speed', 'In tenths of a turn per minute'], ['stripDir', 'Direction', '', DIR], ['stripSteps', 'Steps per turn']]],
+  ['Dropper A (motor M1)', [['drumRpm10', 'Speed', 'In tenths of a turn per minute: 100 is 10 rpm'], ['drumDir', 'Direction', '', DIR], ['drumSteps', 'Steps per turn', '4096 for a 28BYJ-48'],
+    ['grooves', 'Screws released in one turn', 'Used only when magazine A runs without a sensor']]],
+  ['Dropper B (motor M2)', [['stripRpm10', 'Speed', 'In tenths of a turn per minute'], ['stripDir', 'Direction', '', DIR], ['stripSteps', 'Steps per turn'],
+    ['teeth', 'Screws released in one turn', 'Used only when magazine B runs without a sensor']]],
   ['Belt (motor M3)', [['beltRpm10', 'Speed', 'In tenths of a turn per minute'], ['beltDir', 'Direction', '', DIR], ['beltSteps', 'Steps per turn'],
     ['transportAMs', 'Keep running after the last screw from A', 'Milliseconds. Long enough for a screw to ride from A to the box'],
     ['transportBMs', 'Keep running after the last screw from B', 'Milliseconds']]],
-  ['Exit sensors', [['irLow', 'Sensor A output is LOW when it sees a screw', '', YN], ['irBLow', 'Sensor B output is LOW when it sees a screw', '', YN],
+  ['Exit sensors', [['sensorA', 'Magazine A counts with the sensor on', '', HDR_A], ['sensorB', 'Magazine B counts with the sensor on', '', HDR_B],
     ['sensorActiveMs', 'Count a screw after it is seen for', 'Milliseconds'], ['sensorClearMs', 'Ready for the next after clear for', 'Milliseconds']]],
   ['Stuck screws', [['noFlowMs', 'Try to free a screw after no count for', 'Milliseconds'], ['jamShakes', 'Back-and-forward shakes in one try'], ['jamBackSteps', 'Steps backward'], ['jamForwardSteps', 'Steps forward again'],
     ['jamRpm10', 'Speed while freeing', 'In tenths of a turn per minute'], ['jamSettleMs', 'Pause between back and forward', 'Milliseconds']]],
@@ -500,9 +516,9 @@ function renderMachine(s) {
     b.classList.toggle('btn-primary', on);
     text(b, on ? 'Stop' : +b.dataset.dir < 0 ? '\u25C0 Run back' : 'Run forward \u25B6');
   });
-  $('#lamp-a').classList.toggle('on', !!s.m.ir[1]); $('#lamp-b').classList.toggle('on', !!s.m.ir[2]);
-  text($('#lamp-a span'), s.m.ir[1] ? 'Sensor A sees something' : 'Sensor A is clear');
-  text($('#lamp-b span'), s.m.ir[2] ? 'Sensor B sees something' : 'Sensor B is clear');
+  $('#lamp-a').classList.toggle('on', !!eyes(s.m)[0]); $('#lamp-b').classList.toggle('on', !!eyes(s.m)[1]);
+  text($('#lamp-a span'), eyes(s.m)[0] ? 'Its sensor sees something' : 'Its sensor is clear');
+  text($('#lamp-b span'), eyes(s.m)[1] ? 'Its sensor sees something' : 'Its sensor is clear');
   html($('#log'), LOG.slice().reverse().map(e =>
     '<li class="l' + e.l + '"><time>' + new Date(e.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + '</time><span>' + esc(e.x) + '</span></li>').join('') ||
     '<li><span>Nothing yet.</span></li>');
@@ -542,7 +558,9 @@ let modalDone = null;
 function dialog(o) {
   $('#modal-title').textContent = o.title;
   $('#modal-text').textContent = o.text || ''; $('#modal-text').hidden = !o.text;
-  $('#modal-fields').innerHTML = (o.fields || []).map(f => f.type === 'area'
+  $('#modal-fields').innerHTML = (o.fields || []).map(f => f.type === 'select'
+    ? '<label class="field" for="m-' + f.id + '">' + esc(f.label) + '<select id="m-' + f.id + '">' + Object.keys(f.options).map(v => '<option value="' + esc(v) + '"' + (String(f.value) === v ? ' selected' : '') + '>' + esc(f.options[v]) + '</option>').join('') + '</select></label>'
+    : f.type === 'area'
     ? '<textarea id="m-' + f.id + '" readonly>' + esc(f.value) + '</textarea>'
     : '<label class="field" for="m-' + f.id + '">' + esc(f.label) + '<input id="m-' + f.id + '" type="' + (f.type || 'text') + '"' + (f.type === 'number' ? ' inputmode="numeric" min="' + (f.min || 0) + '" max="' + (f.max || 1000000) + '"' : ' maxlength="' + (f.max || 31) + '"') +
       ' value="' + esc(f.value == null ? '' : f.value) + '">' + (f.hint ? '<small>' + esc(f.hint) + '</small>' : '') + '</label>').join('');
@@ -550,11 +568,11 @@ function dialog(o) {
   ok.textContent = o.ok || 'OK'; ok.className = 'btn ' + (o.danger ? 'btn-danger' : 'btn-primary');
   $('#modal-cancel').hidden = !!o.only;
   $('#modal').hidden = false;
-  const first = $('#modal-fields input, #modal-fields textarea') || ok;
+  const first = $('#modal-fields input, #modal-fields textarea, #modal-fields select') || ok;
   first.focus(); if (first.select) first.select();
   return new Promise(res => { modalDone = v => { $('#modal').hidden = true; modalDone = null; res(v); }; });
 }
-function modalValues() { const v = {}; $$('#modal-fields input, #modal-fields textarea').forEach(i => { v[i.id.slice(2)] = i.type === 'number' ? parseInt(i.value, 10) : i.value.trim(); }); return v; }
+function modalValues() { const v = {}; $$('#modal-fields input, #modal-fields textarea, #modal-fields select').forEach(i => { v[i.id.slice(2)] = i.type === 'number' ? parseInt(i.value, 10) : i.value.trim(); }); return v; }
 let toastTimer = 0;
 function toast(msg, bad) {
   const t = $('#toast');
@@ -572,14 +590,21 @@ async function setStock(id, title, okLabel, least) {
   if (!v || !(v.n >= 0)) return false;
   return !!(await act('/api/stock', { sku: id, set: v.n, reason: 'Stock count' }, 'Stock updated'));
 }
+// A sensor that is unplugged or unpowered can read as "something there". Offer to run that magazine without it.
+async function withoutSensor(i) {
+  const L = LET[i];
+  const yes = await dialog({ title: 'Sensor ' + L + ' sees something', ok: 'Run magazine ' + L + ' without its sensor',
+    text: 'Clear whatever is in front of sensor ' + L + ' and press Start again. If that sensor is not connected, magazine ' + L + ' can run without it: the machine then counts by the turns of the dropper. You can switch the sensor back on under Machine, Settings, Exit sensors.' });
+  if (yes) act('/api/config', { [i === 0 ? 'sensorA' : 'sensorB']: 4 }, 'Magazine ' + L + ' now runs without its sensor. Press Start again.');
+}
 let sending = false;
 async function startOrder() {
   if (!S || sending || S.m.active || S.queue.length) return;
   const pick = chosen(S), qty = parseInt($('#qty').value, 10);
   if (!pick) { toast('Choose a screw first', true); return; }
   if (!(qty >= 1 && qty <= 999)) { toast('Type a number from 1 to 999', true); $('#qty').focus(); return; }
-  const blocked = S.m.ir[1] ? 'A' : S.m.ir[2] ? 'B' : '';
-  if (blocked) { toast('Something is in front of sensor ' + blocked + '. Clear it first.', true); return; }
+  const blocked = eyes(S.m)[0] ? 'A' : eyes(S.m)[1] ? 'B' : '';
+  if (blocked) { withoutSensor(blocked === 'A' ? 0 : 1); return; }
   sending = true;
   try {
     if (pick.sku.stock < qty) {
@@ -643,6 +668,26 @@ function wire() {
       act('/api/jog', { axis: d.run + 'run', n: now === +d.dir ? 0 : +d.dir });
     }
     else if (d.jog) act('/api/jog', { axis: d.jog, n: +d.n });
+    else if (d.mag !== undefined) {       // which screw this magazine holds. The two magazines themselves are permanent
+      const i = +d.mag, key = i === 0 ? 'magazineA' : 'magazineB', options = {};
+      S.skus.forEach((k, n) => { options[(k.slot === undefined ? n : k.slot) + 1] = k.name; });
+      const v = await dialog({ title: 'What is in magazine ' + LET[i] + '?', text: 'Load the magazine with that screw before you start an order.',
+        fields: [{ id: 'slot', label: 'Magazine ' + LET[i] + ' holds', type: 'select', options, value: C ? C.cfg[key] : 0 }], ok: 'Save' });
+      if (v && parseInt(v.slot, 10) > 0) act('/api/config', { [key]: parseInt(v.slot, 10) }, 'Magazine ' + LET[i] + ' updated');
+    }
+    else if (d.addsku) {
+      const v = await dialog({ title: 'Add a screw type', fields: [{ id: 'name', label: 'Name', value: '', max: 31, hint: 'For example: M4 x 16 mm' },
+        { id: 'stock', label: 'In stock now', type: 'number', value: 0 }, { id: 'reorder', label: 'Warn when stock falls to', type: 'number', value: 5 }], ok: 'Add' });
+      if (!v) return;
+      const id = v.name.replace(/\u00D7/g, 'x').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 15);
+      if (!id) { toast('Give the screw a name with letters or numbers', true); return; }
+      if (S.skus.some(k => k.id === id)) { toast('There is already a screw type called that', true); return; }
+      act('/api/sku', { id, name: v.name, stock: v.stock || 0, reorder: v.reorder || 0 }, 'Added. Put it in a magazine with Change screw.');
+    }
+    else if (d.del) {
+      if (await dialog({ title: 'Remove ' + skuName(d.del) + '?', text: 'Its stock figure goes too. Finished orders keep their record.', ok: 'Remove', danger: true })) act('/api/sku/delete', { id: d.del }, 'Removed');
+    }
+    else if (d.nosensor !== undefined) withoutSensor(+d.nosensor);
     else if (d.setstock) setStock(d.setstock);
     else if (d.refill) {
       const v = await dialog({ title: 'Add ' + skuName(d.refill), fields: [{ id: 'n', label: 'Screws added', type: 'number', value: 50, min: 1 }], ok: 'Add to stock' });

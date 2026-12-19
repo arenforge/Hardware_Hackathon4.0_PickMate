@@ -60,6 +60,7 @@ static void put_state(pm_buf_t *b, uint32_t since) {
                   PM.active ? (long)PM.job.qty : 0L, (long)PM.steps, (long)PM.ir1, (long)PM.ir2, (long)PM.miss, (long)PM.stray, PM.active ? PM.bay : -1);
     pm_buf_printf(b, "\"elapsed\":%lu,\"cycle\":%lu,\"drum\":%lu,\"servo\":%d,\"buzz\":%s,", PM.active ? (unsigned long)(now - PM.jobStart) : 0UL,
                   (unsigned long)PM.cycle, (unsigned long)PM.drumSlots, PM.servoDeg, PM.bzLeft > 0 ? "true" : "false");
+    pm_buf_printf(b, "\"eye\":[%d,%d],", pm_eye(0), pm_eye(1));
     pm_buf_printf(b, "\"ir\":[%d,%d,%d],\"pockets\":\"", PM.hal->ir_level(PM_IR_DROP), PM.hal->ir_level(PM_IR_1), PM.hal->ir_level(PM_IR_2));
     for (int i = 0; i <= c->dEnd && i < PM_MAX_POCKETS; i++) {
         uint8_t f = PM.pk[i];
@@ -82,7 +83,7 @@ static void put_state(pm_buf_t *b, uint32_t since) {
     for (int i = 0, n = 0; i < PM_MAX_SKUS; i++) {
         const pm_sku_t *s = &PM.skus[i];
         if (!s->used) continue;
-        pm_buf_printf(b, "%s{\"id\":", n++ ? "," : ""); pm_buf_json_str(b, s->id);
+        pm_buf_printf(b, "%s{\"slot\":%d,\"id\":", n++ ? "," : "", i); pm_buf_json_str(b, s->id);
         pm_buf_printf(b, ",\"name\":"); pm_buf_json_str(b, s->name);
         pm_buf_printf(b, ",\"stock\":%ld,\"reorder\":%ld,\"picked\":%ld}", (long)s->stock, (long)s->reorder, (long)s->picked);
     }

@@ -24,6 +24,9 @@ typedef struct {
     int recovery_phase, recovery_attempt;
     uint32_t recovery_at;
     int recovery_left;                  // shakes still to do in this try
+    int32_t turn_steps;                 // without a sensor: dropper half-steps already turned into counted screws
+    bool rest[2], rest_known[2];        // each magazine sensor's resting reading, learned while idle
+    bool rest_seen[2]; uint32_t rest_since[2];
     int32_t recovery_from;              // the count when this try began: a higher count means the screw came free
     int8_t  run_dir[PM_AXIS_COUNT];     // bench test: 1 or -1 while a motor is kept turning, 0 otherwise
     uint32_t run_at[PM_AXIS_COUNT];     // when that started, so a forgotten test stops by itself
@@ -79,3 +82,4 @@ void        pm_event(int level, const char *fmt, ...) __attribute__((format(prin
 uint32_t    pm_epoch(void);
 const char *pm_result_name(int r);
 const char *pm_state_name(pm_state_t s);
+bool        pm_eye(int dropper);                 // does that magazine's sensor see something right now

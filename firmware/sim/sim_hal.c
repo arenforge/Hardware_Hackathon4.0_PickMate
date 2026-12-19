@@ -51,7 +51,8 @@ static void finish_move(int axis) {
         if (*inventory <= 0 || rnd() < SIM.missRate) continue;
         (*inventory)--; SIM.drops++; SIM.in_transit++;
         double blind = axis == PM_AXIS_DRUM ? SIM.ir1Blind : SIM.ir2Blind;
-        if (rnd() >= blind) pulse(axis == PM_AXIS_DRUM ? PM_IR_1 : PM_IR_2);
+        int header = pm_sensor_of(axis);                  // the sensor at this exit is plugged into the header the settings name
+        if (header >= 0 && rnd() >= blind) pulse(header);
     }
 }
 
@@ -81,7 +82,7 @@ static void h_move(int axis, int32_t steps, uint32_t step_us) {
 static bool     h_busy(int axis) { return V.ax[axis].busy; }
 static void     h_servo(int deg) { SIM.servo = deg; }
 static uint32_t h_take(int ch) { uint32_t n = V.ir[ch]; V.ir[ch] = 0; return n; }
-static bool     h_level(int ch) { return V.lvl[ch]; }
+static bool     h_level(int ch) { return V.lvl[ch] != SIM.flip; }
 static void     h_buzzer(bool on) { if (on && !SIM.buzzer) SIM.beeps++; SIM.buzzer = on; }
 static void     h_led(bool on) { SIM.led = on; }
 static uint32_t h_millis(void) { return sim_now(); }

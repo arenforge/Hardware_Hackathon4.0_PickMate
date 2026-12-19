@@ -17,9 +17,9 @@ const pm_cfgkey_t PM_CFG_KEYS[] = {
     K(grooves, 1, 24, 6),            K(teeth, 1, 48, 6),
     K(drumRpm10, 10, 300, 100),      K(stripRpm10, 10, 300, 120),
     K(drumDir, -1, 1, 1),            K(stripDir, -1, 1, 1),
-    K(fast, 0, 1, 0),
+    K(sensorA, 0, 4, 0),
     K(d1, 1, 40, 12),                K(d2, 1, 42, 15),               K(dEnd, 3, 44, 19),
-    K(irLow, 0, 1, 1),               K(dropSensor, 0, 1, 0),         K(dropWaitMs, 50, 3000, 350),
+    K(irLow, 0, 1, 1),               K(sensorB, 0, 4, 0),            K(dropWaitMs, 50, 3000, 350),
     K(jamShakes, 1, 10, 2),          K(retry, 1, 20, 6),             K(settleMs, 100, 5000, 600),
     K(bayCount, 1, PM_BAYS, 1),
     K(bay0, 0, 180, 20),             K(bay1, 0, 180, 65),            K(bay2, 0, 180, 110),   K(bay3, 0, 180, 155),
@@ -49,6 +49,29 @@ static void config_repair(pm_config_t *c) {
     }
 }
 
+// The sensor header a magazine counts with: 1, 2 or 3 in the settings, and 0 for its own (IR1 for A, IR2 for B).
+static int sensor_pick(const pm_config_t *c, int dropper) {
+    int32_t pick = dropper == 0 ? c->sensorA : c->sensorB;
+    return pick >= 1 && pick <= 4 ? (int)pick : dropper == 0 ? 1 : 2;      // 4: this magazine has no sensor
+}
+int pm_sensor_of(int dropper) {
+    static const int HEADER[5] = { PM_IR_1, PM_IR_1, PM_IR_2, PM_IR_DROP, -1 };
+    return HEADER[sensor_pick(&PM.cfg, dropper)];
+}
+// What the sensor header of a magazine reads, as the hardware layer reports it.
+static bool eye_raw(int dropper) { int ch = pm_sensor_of(dropper); return ch >= 0 && PM.hal->ir_level(ch); }
+// What a magazine's sensor sees. Its resting reading is learned while the machine is idle (see pm_tick), so
+// "sees something" means "reads differently from rest". Until that is known, the configured level is trusted.
+// A magazine without a sensor never sees anything.
+#define REST_MS 1500u
+bool pm_eye(int dropper) {
+    if (pm_sensor_of(dropper) < 0) return false;
+    bool raw = eye_raw(dropper);
+    return PM.rest_known[dropper] ? raw != PM.rest[dropper] : raw;
+}
+static bool eye(int dropper) { return pm_eye(dropper); }
+static void eye_take(int dropper) { int ch = pm_sensor_of(dropper); if (ch >= 0) PM.hal->ir_take(ch); }
+
 static const char *config_check(const pm_config_t *c) {
     for (int i = 0; i < PM_CFG_NKEYS; i++) {
         int32_t v = *cfg_field((pm_config_t *)c, &PM_CFG_KEYS[i]);
@@ -57,6 +80,7 @@ static const char *config_check(const pm_config_t *c) {
     if (c->drumDir == 0 || c->stripDir == 0 || c->beltDir == 0) return "Direction must be 1 or -1";
     if (c->d1 + 1 > c->dEnd) return "IR 1 must be at least one pocket before the end of the strip";
     if (c->servoMinUs >= c->servoMaxUs) return "Servo pulse range is the wrong way round";
+    if (sensor_pick(c, 0) == sensor_pick(c, 1) && sensor_pick(c, 0) != 4) return "Two magazines cannot count with the same sensor";
     return NULL;
 }
 
@@ -249,7 +273,7 @@ static void try_start_next(void) {
     if (bay < 0 || bay >= PM.cfg.bayCount || PM.bays[bay].state != PM_BAY_FREE) {
         PM.wait = PM_WAIT_BAYS; return;
     }
-    if (PM.hal->ir_level(PM_IR_1) || PM.hal->ir_level(PM_IR_2)) {
+    if (eye(0) || eye(1)) {
         PM.wait = PM_WAIT_START; PM.startReq = false;
         pm_event(2, "Clear both exit sensors before Start"); return;
     }
@@ -259,7 +283,7 @@ static void try_start_next(void) {
     PM.abortReq = PM.pauseReq = false;
     PM.recovery_phase = PM.recovery_attempt = 0;
     PM.ir1 = PM.ir2 = PM.steps = PM.miss = PM.stray = 0;
-    PM.hal->ir_take(PM_IR_1); PM.hal->ir_take(PM_IR_2);
+    eye_take(0); eye_take(1); PM.turn_steps = 0;
     pm_bay_t *box = &PM.bays[bay];
     box->state = PM_BAY_FILLING; box->orderId = PM.job.id;
     copy(box->sku, PM.job.sku, sizeof box->sku);
@@ -274,9 +298,19 @@ static void try_start_next(void) {
 void pm_tick(void) {
     uint32_t now = PM.hal->millis();
     uint32_t edges[2] = { 0, 0 };
+    // Learn each sensor's resting reading: whatever it shows for a while with no order running is "clear".
+    // So a sensor set the wrong way round, an empty header or an unpowered module never looks like a screw sitting there.
+    for (int channel = 0; channel < 2; channel++) {
+        bool level = eye_raw(channel);
+        if (level != PM.rest_seen[channel]) { PM.rest_seen[channel] = level; PM.rest_since[channel] = now; }
+        else if (!PM.active && now - PM.rest_since[channel] >= REST_MS && (!PM.rest_known[channel] || PM.rest[channel] != level)) {
+            PM.rest[channel] = level; PM.rest_known[channel] = true;
+            PM.sensor_armed[channel] = false;
+        }
+    }
     // 32-bit millisecond elapsed arithmetic supports intervals below half the wrap range.
     for (int channel = 0; channel < 2; channel++) {
-        bool raw = PM.hal->ir_level(channel == 0 ? PM_IR_1 : PM_IR_2);
+        bool raw = eye(channel);
         if (raw != PM.sensor_raw[channel]) {
             PM.sensor_raw[channel] = raw; PM.sensor_since[channel] = now;
         }
@@ -285,7 +319,13 @@ void pm_tick(void) {
         if (raw && PM.sensor_armed[channel] && stable >= (uint32_t)PM.cfg.sensorActiveMs) {
             PM.sensor_armed[channel] = false; edges[channel] = 1;
         }
-        PM.hal->ir_take(channel == 0 ? PM_IR_1 : PM_IR_2); // discard unqualified raw diagnostics
+        eye_take(channel); // discard unqualified raw diagnostics
+    }
+    if (PM.active && PM.state == PM_RUNNING && pm_sensor_of(PM.dropper) < 0) {
+        // No sensor on this magazine: one screw for every groove of the dropper that has gone past.
+        int32_t per = (PM.dropper == 0 ? PM.cfg.drumSteps : PM.cfg.stripSteps) / (PM.dropper == 0 ? PM.cfg.grooves : PM.cfg.teeth);
+        if (per < 8) per = 8;
+        while (PM.steps - PM.turn_steps >= per && PM.ir1 + (int32_t)edges[PM.dropper] < PM.job.qty) { edges[PM.dropper]++; PM.turn_steps += per; }
     }
     if (PM.active) {
         uint32_t selected = edges[PM.dropper];
@@ -339,7 +379,7 @@ void pm_tick(void) {
             } else if (PM.recovery_phase == 4 && now - PM.recovery_at >= (uint32_t)PM.cfg.jamSettleMs) {
                 PM.hal->stepper_move(PM.dropper, -PM.cfg.jamBackSteps * dir, step_us(PM.cfg.jamRpm10, steps));
                 PM.recovery_phase = 1;
-            } else if (!PM.recovery_phase && now - PM.flow_at >= (uint32_t)PM.cfg.noFlowMs) {
+            } else if (!PM.recovery_phase && pm_sensor_of(PM.dropper) >= 0 && now - PM.flow_at >= (uint32_t)PM.cfg.noFlowMs) {
                 PM.hal->stepper_move(PM.dropper, 0, 0);
                 if (PM.recovery_attempt >= 3) {
                     stop_motors();
@@ -438,7 +478,7 @@ const char *pm_control(const char *action) {
     }
     if (strcmp(action, "resume") == 0) {
         if (PM.state != PM_PAUSED || PM.stray) return "Abort and reconcile this batch before restarting";
-        if (PM.hal->ir_level(PM_IR_1) || PM.hal->ir_level(PM_IR_2)) return "Clear exit sensors first";
+        if (eye(0) || eye(1)) return "Clear exit sensors first";
         if (PM.resumeTo == PM_FLUSHING || PM.resumeTo == PM_MOVING)
             return "Transport or box position uncertain: abort and inspect";
         PM.flow_at = PM.hal->millis(); PM.recovery_phase = 0;
@@ -568,11 +608,27 @@ const char *pm_config_set(const char *body) {
     if (err) return err;
     PM.cfg = c; PM.cfgN++; PM.dirty = true;
     PM.drumAcc = PM.stripAcc = 0;
+    PM.sensor_armed[0] = PM.sensor_armed[1] = false;      // a sensor that was just reassigned has to be seen clear before it counts
+    PM.rest_known[0] = PM.rest_known[1] = false;          // and its resting reading is learned afresh
+    PM.rest_since[0] = PM.rest_since[1] = PM.hal->millis();
     for (int i = c.bayCount; i < PM_BAYS; i++) memset(&PM.bays[i], 0, sizeof PM.bays[i]);   // bays that are switched off hold nothing
     return NULL;
 }
 
 // ---------------------------------------------------------------- lifecycle
+// The first v6 firmware called the two screws M4 x 16 and M4 x 12. The magazines hold M4 x 10 and M4 x 25.
+// Saved data made by that firmware is renamed once; stock, orders and stock changes are kept.
+static void rename_sku(const char *was, const char *was_name, const char *id, const char *name) {
+    pm_sku_t *s = sku_find(was);
+    if (!s || sku_find(id)) return;
+    copy(s->id, id, sizeof s->id);
+    if (strcmp(s->name, was_name) == 0) copy(s->name, name, sizeof s->name);
+    for (int i = 0; i < PM_HIST; i++) if (strcmp(PM.hist[i].sku, was) == 0) copy(PM.hist[i].sku, id, sizeof PM.hist[i].sku);
+    for (int i = 0; i < PM_MOVES; i++) if (strcmp(PM.moves[i].sku, was) == 0) copy(PM.moves[i].sku, id, sizeof PM.moves[i].sku);
+    for (int i = 0; i < PM_BAYS; i++) if (strcmp(PM.bays[i].sku, was) == 0) copy(PM.bays[i].sku, id, sizeof PM.bays[i].sku);
+    if (strcmp(PM.loaded, was) == 0) copy(PM.loaded, id, sizeof PM.loaded);
+    PM.dirty = true;
+}
 static void seed_sku(int i, const char *id, const char *name, int32_t stock, int32_t reorder) {
     pm_sku_t *s = &PM.skus[i];
     memset(s, 0, sizeof *s);
@@ -602,6 +658,8 @@ void pm_init(const pm_hal_t *hal, const pm_persist_t *saved, bool simulated) {
             if (PM.bays[i].state > PM_BAY_READY || i >= PM.cfg.bayCount) memset(&PM.bays[i], 0, sizeof PM.bays[i]);
             if (PM.bays[i].state == PM_BAY_FILLING) { PM.bays[i].state = PM_BAY_READY; PM.bays[i].result = PM_RES_ABORTED; }  // power was cut mid-order
         }
+        rename_sku("M4x16", "M4 x 16 mm", "M4x10", "M4 x 10 mm");
+        rename_sku("M4x12", "M4 x 12 mm", "M4x25", "M4 x 25 mm");
         if (!sku_find(PM.loaded)) PM.loaded[0] = 0;
     } else {
         pm_config_defaults(&PM.cfg);

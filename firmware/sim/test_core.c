@@ -83,8 +83,75 @@ static void saved_data(void) {
     CHECK(pm_config()->beltRpm10 == 150); CHECK(pm_sku_find("M4x10")->stock == 100); // the rest is kept
 }
 
+static void portal_setup(void) {
+    // a magazine counts with whichever sensor header the settings name
+    fresh(); CHECK(pm_config_set("{\"sensorA\":3}") == NULL);
+    CHECK(pm_sensor_of(0) == PM_IR_DROP); CHECK(pm_sensor_of(1) == PM_IR_2);
+    CHECK(pm_order_add("M4x10", 3, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(30000);
+    CHECK(pm_hist_count() == 1);
+    if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 3); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+    CHECK(SIM.box[0] == 3);
+    CHECK(pm_config_set("{\"sensorA\":2}") != NULL);                    // magazine B already counts with IR2
+    CHECK(pm_config_set("{\"sensorA\":2,\"sensorB\":1}") == NULL);      // swapping the two is fine
+    CHECK(pm_sensor_of(0) == PM_IR_2); CHECK(pm_sensor_of(1) == PM_IR_1);
+
+    // sensors that read the other way round (a wrong setting, a different module) are learned while idle:
+    // nothing looks blocked, the order starts, and every screw is still counted once
+    fresh(); SIM.flip = true; advance(2500);
+    CHECK(!pm_eye(0)); CHECK(!pm_eye(1));
+    CHECK(pm_order_add("M4x10", 5, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(400);
+    CHECK(status().active); advance(30000);
+    CHECK(pm_hist_count() == 1); CHECK(SIM.box[0] == 5);
+    if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 5); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+
+    // a magazine set to run without a sensor counts by the turns of its dropper and stops on the number asked for
+    fresh(); CHECK(pm_config_set("{\"sensorA\":4}") == NULL); CHECK(pm_sensor_of(0) == -1);
+    CHECK(pm_order_add("M4x10", 6, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL);
+    advance(3000); CHECK(status().state == PM_RUNNING); CHECK(status().ir1 >= 1 && status().ir1 <= 4);   // about one a second at 6 a turn, 10 rpm
+    advance(30000); CHECK(pm_hist_count() == 1); CHECK(status().state == PM_IDLE);
+    if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 6); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
+    CHECK(!SIM_HAL.stepper_busy(PM_AXIS_DRUM)); CHECK(pm_sku_find("M4x10")->stock == 94);
+    CHECK(pm_config_set("{\"sensorA\":4,\"sensorB\":4}") == NULL);  // both may run without one
+    // with no screws and no sensor there is nothing to notice: it still stops on the number, never runs on
+    fresh(); SIM.magazine_b = 0; CHECK(pm_config_set("{\"sensorB\":4,\"teeth\":8}") == NULL);
+    CHECK(pm_order_add("M4x25", 4, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(30000);
+    CHECK(status().state == PM_IDLE); CHECK(pm_hist_count() == 1);
+    if (pm_hist_at(0)) CHECK(pm_hist_at(0)->ir1 == 4);
+
+    // a new screw type is added, put in a magazine, picked, and removed again, with no rebuild
+    fresh(); CHECK(pm_sku_upsert("M5x12", "M5 x 12 mm", 30, true, 5, true) == NULL);
+    CHECK(pm_order_add("M5x12", 2, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(500);
+    CHECK(status().wait == PM_WAIT_CHANGEOVER);                         // no magazine holds it yet
+    CHECK(pm_config_set("{\"magazineB\":3}") == NULL); advance(30000);
+    CHECK(pm_hist_count() == 1); CHECK(status().dropper == 1);
+    if (pm_hist_at(0)) CHECK(pm_hist_at(0)->ir1 == 2);
+    CHECK(pm_sku_find("M5x12")->stock == 28);
+    CHECK(pm_sku_delete("M5x12") != NULL);                               // still in magazine B
+    CHECK(pm_config_set("{\"magazineB\":0}") == NULL);                 // magazine B switched off
+    CHECK(pm_sku_delete("M5x12") == NULL);
+    CHECK(pm_bay_clear(-1) == NULL);
+    CHECK(pm_order_add("M4x25", 1, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(500);
+    CHECK(status().wait == PM_WAIT_CHANGEOVER); CHECK(!status().active);
+
+    // the screw list tells the page which slot each screw is in, and what each magazine's sensor sees
+    char mem[8192]; pm_buf_t out; const char *type;
+    pm_buf_init(&out, mem, sizeof mem);
+    CHECK(pm_api("GET", "/api/state", "", "", &out, &type) == 200);
+    CHECK(strstr(mem, "\"slot\":0") != NULL); CHECK(strstr(mem, "\"eye\":[") != NULL);
+
+    // saved data from the first v6 firmware gets the real screw names once, and keeps its stock
+    fresh(); static pm_persist_t was; pm_export(&was);
+    snprintf(was.skus[0].id, sizeof was.skus[0].id, "M4x16"); snprintf(was.skus[0].name, sizeof was.skus[0].name, "M4 x 16 mm");
+    snprintf(was.skus[1].id, sizeof was.skus[1].id, "M4x12"); snprintf(was.skus[1].name, sizeof was.skus[1].name, "M4 x 12 mm");
+    pm_init(&SIM_HAL, &was, true);
+    CHECK(pm_sku_find("M4x16") == NULL); CHECK(pm_sku_find("M4x12") == NULL);
+    CHECK(pm_sku_find("M4x10") != NULL); CHECK(pm_sku_find("M4x25") != NULL);
+    if (pm_sku_find("M4x10")) CHECK(pm_sku_find("M4x10")->stock == 100);
+    if (pm_sku_find("M4x25")) CHECK(strcmp(pm_sku_find("M4x25")->name, "M4 x 25 mm") == 0);
+}
+
 int main(void) {
-    stuck_screws(); motor_test(); saved_data();
+    stuck_screws(); motor_test(); saved_data(); portal_setup();
     for (int source = 0; source < 2; source++) {
         const int quantities[] = { 1, 2, 10 };
         for (unsigned i = 0; i < sizeof quantities / sizeof quantities[0]; i++)

@@ -19,13 +19,14 @@
 #define PIN_BELT_IN2   1
 #define PIN_BELT_IN3   4
 #define PIN_BELT_IN4   5
+#define BELT_REVERSED  1       // 1: the belt motor is mounted so that it turns the other way to carry screws toward the box
 
 #define PIN_SERVO      10      // MG90S signal wire (the servo takes 5 V from the supply, not from the board)
 
 // IR sensor modules. Power them from 3.3 V so their output never exceeds what the ESP32 accepts.
 #define PIN_IR1        17
 #define PIN_IR2        18
-#define PIN_IR_DROP    37      // optional third sensor at the drum exit, used only when switched on in the settings
+#define PIN_IR_DROP    37      // the third sensor header, IR3 (J7): a magazine can be set to count with it from the web page
 
 // PCB v2 has no buzzer; no output pin is assigned.
 #define BUZZER_PASSIVE 0       // 0: buzzer with its own oscillator (just needs power). 1: bare piezo, driven with a 2.7 kHz tone
@@ -53,7 +54,7 @@
 #define LCD_X_OFFSET    1      // picture is shifted sideways or has a strip of noise at an edge: try 0
 #define LCD_Y_OFFSET    26     // picture is shifted up or down: try 24
 
-// Free header pins: 4 and 5 (the Glink connector, I2C) and 37.
+// No header pin is free: PCB v2 uses every one.
 // The board's three push buttons are not used: their GPIO numbers are not in the board's documentation.
 
 // Wi-Fi network the board creates. The password must be 8 characters or more; "" makes it open.

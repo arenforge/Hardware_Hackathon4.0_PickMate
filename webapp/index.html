@@ -185,7 +185,8 @@
 <section class="view" id="v-stock" hidden>
   <div class="wrap">
     <div class="page-head">
-      <div><h1>Stock</h1><p>The count drops by one for every screw that leaves a magazine.</p></div>
+      <div><h1>Stock</h1><p>The count drops by one for every screw that leaves a magazine. Screw types, and which one each magazine holds, are set here with no reflash.</p></div>
+      <div class="btn-row"><button class="btn" type="button" data-addsku="1">Add a screw type</button></div>
     </div>
     <div class="stock-cards" id="stock-cards"></div>
     <div id="stock-other"></div>
@@ -206,13 +207,13 @@
         <h3>Dropper A <small>motor M1</small></h3>
         <div class="btn-row"><button class="btn btn-small" type="button" data-run="m1" data-dir="-1">&#9664; Run back</button><button class="btn btn-small" type="button" data-run="m1" data-dir="1">Run forward &#9654;</button></div>
         <p class="nudge">One short move: <button class="link" type="button" data-jog="m1" data-n="-256">back</button> <button class="link" type="button" data-jog="m1" data-n="256">forward</button></p>
-        <p class="lamp" id="lamp-a"><i></i><span>Sensor A</span></p>
+        <p class="lamp" id="lamp-a"><i></i><span>Its sensor</span></p>
       </div>
       <div class="panel">
         <h3>Dropper B <small>motor M2</small></h3>
         <div class="btn-row"><button class="btn btn-small" type="button" data-run="m2" data-dir="-1">&#9664; Run back</button><button class="btn btn-small" type="button" data-run="m2" data-dir="1">Run forward &#9654;</button></div>
         <p class="nudge">One short move: <button class="link" type="button" data-jog="m2" data-n="-256">back</button> <button class="link" type="button" data-jog="m2" data-n="256">forward</button></p>
-        <p class="lamp" id="lamp-b"><i></i><span>Sensor B</span></p>
+        <p class="lamp" id="lamp-b"><i></i><span>Its sensor</span></p>
       </div>
       <div class="panel">
         <h3>Belt <small>motor M3</small></h3>

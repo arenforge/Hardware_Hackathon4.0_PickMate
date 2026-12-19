@@ -52,6 +52,7 @@ static void step_cb(void *arg) {        // runs once per step, from the esp_time
 
 static void h_move(int axis, int32_t steps, uint32_t step_us) {
     if (axis < 0 || axis >= 3) return;
+    if (axis == PM_AXIS_BELT && BELT_REVERSED) steps = -steps;
     axis_t *a = &AX[axis];
     portENTER_CRITICAL(&lock);
     if (steps == 0) {
@@ -96,12 +97,11 @@ static void h_servo(int deg) {
 // ---------------------------------------------------------------- IR sensors
 typedef struct { gpio_num_t pin; uint32_t count, total; bool armed, fitted; } ir_t;
 static ir_t IR[3] = { [PM_IR_DROP] = { .pin = PIN_IR_DROP }, [PM_IR_1] = { .pin = PIN_IR1 }, [PM_IR_2] = { .pin = PIN_IR2 } };
-static volatile int ir_b_active_level;
-static volatile int ir_active_level;    // 0 when the module pulls its output low on seeing a screw
+static volatile int ir_active[3];       // per sensor header: 0 when the module pulls its output low on seeing a screw
 
 static void ir_isr(void *arg) {
     ir_t *s = arg;
-    bool active = gpio_get_level(s->pin) == (s == &IR[PM_IR_2] ? ir_b_active_level : ir_active_level);
+    bool active = gpio_get_level(s->pin) == ir_active[s - IR];
     portENTER_CRITICAL_ISR(&lock);
     if (!active) s->armed = true;
     else if (s->armed) {
@@ -115,7 +115,7 @@ static void ir_setup(ir_t *s) {
     if (s->fitted) return;
     gpio_config_t io = { .pin_bit_mask = 1ULL << s->pin, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE, .intr_type = GPIO_INTR_ANYEDGE };
     if (gpio_config(&io) != ESP_OK) return;
-    s->armed = gpio_get_level(s->pin) != ir_active_level;
+    s->armed = gpio_get_level(s->pin) != ir_active[s - IR];
     if (gpio_isr_handler_add(s->pin, ir_isr, s) != ESP_OK) return;
     s->fitted = true;
 }
@@ -126,7 +126,7 @@ static uint32_t h_ir_take(int ch) {
     portEXIT_CRITICAL(&lock);
     return n;
 }
-static bool h_ir_level(int ch) { return IR[ch].fitted && gpio_get_level(IR[ch].pin) == (ch == PM_IR_2 ? ir_b_active_level : ir_active_level); }
+static bool h_ir_level(int ch) { return IR[ch].fitted && gpio_get_level(IR[ch].pin) == ir_active[ch]; }
 
 // ---------------------------------------------------------------- status light
 // One WS2812 ("NeoPixel") LED. It takes its colour as 24 bits on a single wire, sent here by the RMT peripheral.
@@ -158,16 +158,14 @@ static void rgb_show(uint8_t r, uint8_t g, uint8_t b) {
 // Called from the machine loop after every pm_tick.
 void hal_esp_sync_config(void) {
     const pm_config_t *c = pm_config();
-    int level = c->irLow ? 0 : 1;
+    // Each sensor header is read with the setting of the magazine that counts with it (magazine A's for a spare one).
+    int want[3] = { c->irLow ? 0 : 1, c->irLow ? 0 : 1, c->irLow ? 0 : 1 };
+    int b_header = pm_sensor_of(1);
+    if (b_header >= 0) want[b_header] = c->irBLow ? 0 : 1;
     portENTER_CRITICAL(&lock);
-    int b_level = c->irBLow ? 0 : 1;
-    if (level != ir_active_level || b_level != ir_b_active_level) {
-        ir_active_level = level;
-        ir_b_active_level = b_level;
-        for (int ch = 0; ch < 3; ch++) IR[ch].armed = false;
-    }
+    for (int ch = 0; ch < 3; ch++)
+        if (want[ch] != ir_active[ch]) { ir_active[ch] = want[ch]; IR[ch].armed = false; }
     portEXIT_CRITICAL(&lock);
-    // IR3 remains unassigned even if a legacy saved setting enables it.
 
     // The core says when the light is on (steady while picking, fast blink when stopped, a short blink when idle).
     // The colour is chosen here: red = stopped, amber = paused or waiting for a person, green = everything else.
@@ -217,8 +215,8 @@ const pm_hal_t *hal_esp_init(void) {
 
     rgb_init();
     gpio_install_isr_service(0);
-    ir_active_level = 0;
     ir_setup(&IR[PM_IR_1]);
     ir_setup(&IR[PM_IR_2]);
+    ir_setup(&IR[PM_IR_DROP]);          // IR3: pulled up, so an empty header reads as clear
     return &HAL;
 }

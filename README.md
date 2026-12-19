@@ -107,7 +107,9 @@ Progress on the board:
    start together.
 3. **Every screw is counted as it leaves.** Only the sensor of the magazine in use counts. A
    screw that stays in front of the sensor counts once: the sensor has to be clear again before
-   the next one can count. Each count also takes one off that magazine's stock.
+   the next one can count. Each count also takes one off that magazine's stock. The firmware
+   learns what each sensor reads when nothing is there, while the machine is idle, so it does
+   not matter which way round a sensor module switches.
 4. **The dropper stops the moment the count reaches your number.** The belt keeps running for
    10 seconds (a setting) to carry the last screws to the box. Then every motor switches off and
    the order is saved.
@@ -118,7 +120,11 @@ Progress on the board:
 6. **A count that should not happen.** If the other magazine's sensor sees something, or a screw
    arrives after the number was reached, or while the order is paused, every motor stops and the
    page asks for a recount. That order is recorded as stopped early, never as correct.
-7. **Pause, Resume, Stop.** Pause stops the motors and keeps the count, and Resume carries on
+7. **Without a sensor.** A magazine whose sensor is missing or broken can be set to run without
+   it. It then counts one screw for every groove of the dropper that has turned past, and still
+   stops on your number. Nothing checks that a screw really fell, so a stuck screw goes unnoticed.
+   The page offers this switch when a sensor blocks the start.
+8. **Pause, Resume, Stop.** Pause stops the motors and keeps the count, and Resume carries on
    from there. Stop ends the order and records what was counted so far.
 
 Stepper coils are switched off whenever a motor is idle, so one 5 V 2 A supply is enough. Stock,
@@ -145,7 +151,7 @@ schematic, KiCad project and Gerbers are in [`hardware/`](hardware/README.md).
 | J4 | Sorting box servo | 10 |
 | J5 | IR sensor at exit A | 17 |
 | J6 | IR sensor at exit B | 18 |
-| J7 | Third IR sensor (wired, not used yet) | 37 |
+| J7 | Third sensor header (IR3): a spare that either magazine can be set to count with | 37 |
 | J10 | USB-C breakout: 5 V 2 A in | power |
 | on the Lucid | LCD | 35, 36, 21, 12, 42, 41 |
 | on the Lucid | RGB light | 33 |
@@ -197,7 +203,7 @@ fell into a pretend box, and why a different motor or sensor means changing one 
    make screws stick or make a sensor miss them, and speed time up. Stock, settings and orders are
    kept between runs in `firmware/sim/pickmate.dat`; delete that file to start fresh.
 
-2. **Run the tests.** 201 checks, each comparing what the firmware believes with what really fell
+2. **Run the tests.** 280 checks, each comparing what the firmware believes with what really fell
    into the pretend box:
 
    ```bash
@@ -262,19 +268,24 @@ board. None of them needs a reflash.
 
 | Setting | What it is for | Default |
 | --- | --- | --- |
-| Magazine A holds, Magazine B holds | Which screw is in which magazine. The name and stock of each screw are changed on the **Stock** page | M4 × 10 mm, M4 × 25 mm |
+| Screw types | Add, rename and remove screw types on the **Stock** page, 8 at most | M4 × 10 mm, M4 × 25 mm |
+| What each magazine holds | Change the screw in magazine A or B on the **Stock** page | M4 × 10 mm in A, M4 × 25 mm in B |
+| Magazine A counts with, Magazine B counts with | Which of the three sensor headers each magazine counts with, so a spare sensor can take over. Or no sensor: the magazine then counts by the turns of its dropper | IR1 (J5), IR2 (J6) |
+| Screws released in one turn | How many screws a dropper lets go in one turn. Used only by a magazine running without a sensor | 6 |
 | Speed and direction of each dropper and of the belt | Match the mechanism | 10, 12 and 12 rpm, forward |
 | Keep the belt running after the last screw | Long enough for a screw to ride from the magazine to the box | 10 s |
 | Try to free a screw after no count for | How long without a screw before the dropper backs up | 2.5 s |
 | Shakes in one try, steps each way, and speed while freeing | How hard the dropper tries | 2 shakes of 64 steps each way at 5 rpm |
-| Sensor output is LOW when it sees a screw | Match the sensor module, one setting per sensor | yes |
 | Sections in use, and the angle of each | One box, or up to 4 sections of the sorting box | 1 section |
 
 ## Limitations
 
 - **The count is taken at the magazine exit, not in the box.** Nothing senses a screw arriving, so
-  the belt simply runs for a set time after the last one. The PCB has a header for a third sensor
-  (J7) that could do this job; it is not used yet.
+  the belt simply runs for a set time after the last one. The third sensor header (J7) could do
+  this job; today it can only stand in for one of the exit sensors.
+- **A sensor that is unplugged or unpowered reads as clear.** An order then starts, no screw is
+  ever counted, and the machine stops after three tries. Set that magazine to run without its
+  sensor.
 - **A sensor cannot tell an empty magazine from a jam.** Both look like "no screws coming out", so
   after three tries the machine stops and asks a person to look.
 - **Backing up to free a screw could count one screw twice** if it crosses the sensor again. This
@@ -289,15 +300,33 @@ board. None of them needs a reflash.
   a stopped order, but that order's count is not in the history. Not tested on the machine.
 - **No login.** Anyone who joins the PickMate Wi-Fi can run the machine.
 
+## Scaling it up
+
+What changes from the web page, with no reflash and no rebuild:
+
+- **Screws.** Add a screw type, name it, keep its stock, remove it, and choose which screw type
+  each of the two magazines holds.
+- **Sensors.** Choose which sensor header each magazine counts with. A spare sensor on the third
+  header takes over in a minute, a module that switches the other way round needs no setting,
+  and a magazine can run with no sensor at all.
+- **The mechanism.** Speeds, directions, steps per turn, the belt run, the shakes that free a stuck
+  screw, the number of box sections and the angle of each.
+
+What is fixed for now: the two magazines, A and B. A third needs new hardware, because carrier PCB
+v2 uses every header pin of the Lucid: three
+motor headers (two droppers and the belt), the servo, and three sensor headers. The firmware keeps
+the machine logic apart from the pins, so the path to more magazines is more outputs, for example
+an I/O expander or a second driver board, and one more entry in the hardware layer.
+
 ## What has and has not been checked
 
-- Checked in the simulator: the 201 logic checks pass, and the web app was run in a real browser
+- Checked in the simulator: the 280 logic checks pass, and the web app was run in a real browser
   against the laptop simulator at laptop and phone sizes: a normal order, the stock prompt, pause
   and resume, stop, an empty magazine, a stuck screw, and several box sections.
 - Checked on the board: the LCD picture, all three motors and the servo. `docs/FIRMGEN.md` records
   each test.
 - Still open: counting real screws on the assembled machine, the 10-second belt run, and freeing a
-  real stuck screw. The firmware calls itself `0.6.1-candidate` until those pass.
+  real stuck screw. The firmware calls itself `0.6.3-candidate` until those pass.
 
 ## The look of the page
 

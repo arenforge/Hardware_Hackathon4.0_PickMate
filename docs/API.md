@@ -15,7 +15,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 
 | Request | Reply |
 | --- | --- |
-| `GET /api/info` | `{"name":"PickMate","fw":"0.6.1-candidate","sim":false}` |
+| `GET /api/info` | `{"name":"PickMate","fw":"0.6.3-candidate","sim":false}` |
 | `GET /api/state?since=N` | Everything the page shows. `ev` holds only log lines newer than `N`. |
 | `GET /api/history` | `{"hist":[...],"moves":[...]}`: finished orders and stock changes, newest first. |
 | `GET /api/history.csv` | The finished orders as CSV. The `ir1` column is the count. |
@@ -26,7 +26,7 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 
 ```json
 {
-  "name": "PickMate", "fw": "0.6.1-candidate", "sim": false, "up": 81234, "epoch": 1797489000,
+  "name": "PickMate", "fw": "0.6.3-candidate", "sim": false, "up": 81234, "epoch": 1797489000,
   "net": { "mode": "own", "ip": "192.168.4.1", "ssid": "PickMate", "sta": "off", "staIp": "" },
   "m": {
     "state": "running", "fault": "none", "wait": "none", "active": true,
@@ -34,12 +34,12 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
     "orderId": 3, "sku": "M4x10", "note": "",
     "target": 20, "steps": 392, "ir1": 7, "ir2": 0, "miss": 0, "stray": 0, "bay": 0,
     "elapsed": 15200, "cycle": 0, "drum": 0, "servo": 20, "buzz": false,
-    "ir": [0, 1, 0], "pockets": "00000000000000000000"
+    "eye": [1, 0], "ir": [0, 1, 0], "pockets": "00000000000000000000"
   },
   "loaded": "M4x10",
   "bays": [{ "state": "filling", "orderId": 3, "sku": "M4x10", "qty": 0, "result": "unverified" }],
   "queue": [{ "id": 4, "sku": "M4x25", "qty": 8, "bay": -1, "note": "" }],
-  "skus": [{ "id": "M4x10", "name": "M4 x 10 mm", "stock": 33, "reorder": 5, "picked": 7 }],
+  "skus": [{ "slot": 0, "id": "M4x10", "name": "M4 x 10 mm", "stock": 33, "reorder": 5, "picked": 7 }],
   "totals": { "orders": 2, "pieces": 20 }, "histN": 2, "cfgN": 1,
   "ev": [{ "s": 12, "t": 80100, "l": 0, "x": "Dropper A: order #3, target 20" }],
   "seq": 12
@@ -62,7 +62,10 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 - `m.wait` (why the first waiting order has not started): `none`, `start` (press Start),
   `changeover` (no magazine holds that screw), `bays` (no empty box section), `stock` (the stock
   list is too low).
-- `m.ir`: what each sensor sees right now, as 0 or 1: the third sensor (unused), sensor A, sensor B.
+- `m.eye`: what each magazine's own sensor sees right now, as 0 or 1: magazine A, magazine B.
+  1 means it reads differently from its resting level, which the firmware learns while the
+  machine is idle. Always 0 for a magazine set to run without a sensor.
+- `m.ir`: what each sensor header sees right now: IR3 (J7), IR1 (J5), IR2 (J6).
 - `m.stray`: counts that should not have happened. `m.steps`: half-steps the dropper has turned.
 - `m.ir2`, `m.miss`, `m.cycle`, `m.drum`, `m.buzz`, `m.pockets` and `loaded` are left from the
   first prototype and carry nothing for this machine.
@@ -72,7 +75,8 @@ of the sorting box, and `ir1` is the count of the order that is running, whichev
 - `result`: `unverified` (the count reached the number asked for; arrival in the box is not
   sensed) or `aborted` (stopped early, by Stop or after a fault). The names `ok`, `short`, `over`
   and `mismatch` exist, but this firmware does not produce them.
-- `skus` is the screw list, in the order the `magazineA` and `magazineB` settings count from 1.
+- `skus` is the screw list. `slot` is each screw's place in it; the `magazineA` and `magazineB`
+  settings hold that number plus 1.
 - `ev[].l`: 0 information, 1 warning, 2 error. `t` is milliseconds since power-up.
 - `histN` and `cfgN` change when the history or the settings change, so the page knows when to reload them.
 
@@ -107,7 +111,9 @@ refill it to the stock figure), `{"missRate":20}` (percent of turns that release
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `magazineA`, `magazineB` | Which screw each magazine holds: its place in the screw list, from 1. 0 for none | 1, 2 |
+| `magazineA`, `magazineB` | Which screw each magazine holds: its `slot` plus 1. 0 switches the magazine off | 1, 2 |
+| `sensorA`, `sensorB` | Which sensor header each magazine counts with: 1 (IR1), 2 (IR2) or 3 (IR3). 0 is its own: IR1 for A, IR2 for B. Two magazines cannot share a header. 4 is no sensor: the magazine counts by the turns of its dropper | 0, 0 |
+| `grooves`, `teeth` | Screws that dropper A, dropper B, releases in one turn. Used only by a magazine set to no sensor | 6, 6 |
 | `drumRpm10`, `drumDir`, `drumSteps` | Dropper A: speed in tenths of rpm, direction (1 or -1), motor steps per turn | 100, 1, 4096 |
 | `stripRpm10`, `stripDir`, `stripSteps` | Dropper B: the same | 120, 1, 4096 |
 | `beltRpm10`, `beltDir`, `beltSteps` | Belt: the same | 120, 1, 4096 |
@@ -116,13 +122,13 @@ refill it to the stock figure), `{"missRate":20}` (percent of turns that release
 | `jamShakes` | Back-and-forward shakes in one try to free a screw | 2 |
 | `jamBackSteps`, `jamForwardSteps` | Half-steps backward, then forward, in each shake | 64, 64 |
 | `jamRpm10`, `jamSettleMs` | Speed while freeing, and the pause between back and forward | 50, 100 |
-| `irLow`, `irBLow` | 1 if the output of sensor A, of sensor B, goes low on a screw | 1, 1 |
+| `irLow`, `irBLow` | 1 if the output of magazine A's sensor, of magazine B's, goes low on a screw. Used only for the first moments after power-up, before the resting level has been learned | 1, 1 |
 | `sensorActiveMs`, `sensorClearMs` | A screw counts after being seen this long; the sensor is ready again after being clear this long | 2, 5 |
 | `bayCount` | Sections of the box in use: 1 for a single box, up to 4 | 1 |
 | `bay0` to `bay3` | Servo angle for each section (`bay0` is the single box) | 20, 65, 110, 155 |
 | `servoMinUs`, `servoMaxUs` | Servo pulse at 0° and 180° | 500, 2400 |
 | `settleMs` | Wait after the servo moves, before the dropper starts | 600 |
 
-`GET /api/config` also lists settings left from the first prototype (`grooves`, `teeth`, `fast`,
-`d1`, `d2`, `dEnd`, `dropSensor`, `dropWaitMs`, `retry`, `quietMs`, `buzzer`,
+`GET /api/config` also lists settings left from the first prototype (`d1`, `d2`, `dEnd`,
+`dropWaitMs`, `retry`, `quietMs`, `buzzer`,
 `autostart`, `hold`). They have no effect on how this machine runs.
