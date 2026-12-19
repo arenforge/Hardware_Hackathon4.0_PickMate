@@ -268,6 +268,8 @@ static void try_start_next(void) {
     if (source < 0) { PM.wait = PM_WAIT_CHANGEOVER; return; }
     const pm_sku_t *sku = sku_find(order->sku);
     if (!sku || sku->stock < order->qty) { PM.wait = PM_WAIT_STOCK; return; }
+    // With a single box nobody has to say it was emptied: the next order simply goes into it.
+    if (PM.cfg.bayCount == 1 && PM.bays[0].state == PM_BAY_READY) memset(&PM.bays[0], 0, sizeof PM.bays[0]);
     int bay = order->bay;
     if (bay < 0) for (int i = 0; i < PM.cfg.bayCount; i++)
         if (PM.bays[i].state == PM_BAY_FREE) { bay = i; break; }

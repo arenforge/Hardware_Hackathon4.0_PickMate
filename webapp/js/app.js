@@ -161,8 +161,8 @@ function statusLine(s) {
   if (q) return ['Order #' + q.id + ' is ready to start', ''];
   if (oneBox(s) && s.bays[0].state === 'ready') {
     const r = s.bays[0].result;
-    return r === 'ok' || r === 'unverified' ? ['Done. Take the screws out of the box.', 'good']
-      : r === 'aborted' ? ['Stopped early. Take the screws out of the box.', 'warn'] : ['The count needs checking. Count the box by hand.', 'warn'];
+    return r === 'ok' || r === 'unverified' ? ['Done: ' + screws(s.bays[0].qty) + ' counted', 'good']
+      : r === 'aborted' ? ['Stopped early at ' + s.bays[0].qty, 'warn'] : ['The count needs checking', 'warn'];
   }
   return ['Ready', ''];
 }
@@ -318,8 +318,8 @@ function renderDone(s) {
     : res === 'aborted' ? 'Stopped at ' + b.qty + ' of ' + ordered
     : res === 'short' ? 'Only ' + b.qty + ' of ' + ordered + ' came out'
     : res === 'over' ? b.qty + ' counted, ' + ordered + ' ordered' : 'The count is uncertain');
-  text($('#done-sub'), good ? (blind(L === 'B' ? 1 : 0) ? 'Counted by the turns of the dropper, with no sensor' : 'Counted one at a time as they left the magazine') + (h ? ', in ' + dur(h.seconds) : '') + '. Take them out of the box.'
-    : res === 'aborted' ? 'Take them out of the box and clear the belt before the next order.'
+  text($('#done-sub'), good ? (blind(L === 'B' ? 1 : 0) ? 'Counted by the turns of the dropper, with no sensor' : 'Counted one at a time as they left the magazine') + (h ? ', in ' + dur(h.seconds) : '') + '.'
+    : res === 'aborted' ? 'Clear the belt before the next order.'
     : 'Count the box by hand, then clear the belt before the next order.');
   $('#done-mark').className = 'done-mark' + (good ? '' : ' is-warn');
 }

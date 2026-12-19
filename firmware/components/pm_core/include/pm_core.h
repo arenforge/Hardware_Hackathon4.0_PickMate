@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define PM_FW_VERSION   "0.6.4-candidate"
+#define PM_FW_VERSION   "0.6.5-candidate"
 #define PM_BAYS         4
 #define PM_MAX_SKUS     8
 #define PM_MAX_QUEUE    8

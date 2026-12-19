@@ -200,7 +200,7 @@ fell into a pretend box, and why a different motor or sensor means changing one 
    make screws stick or make a sensor miss them, and speed time up. Stock, settings and orders are
    kept between runs in `firmware/sim/pickmate.dat`; delete that file to start fresh.
 
-2. **Run the tests.** 308 checks, each comparing what the firmware believes with what really fell
+2. **Run the tests.** 319 checks, each comparing what the firmware believes with what really fell
    into the pretend box:
 
    ```bash
@@ -254,9 +254,8 @@ the wrong way, change its direction under **Settings** on the same page. No refl
    list is short, the page asks how many screws are in that magazine.
 5. Watch the count. The page shows which magazine is running, each screw as it is counted, any
    attempt to free a stuck screw, and the belt carrying the last ones to the box.
-6. When it says the screws are in the box, take them out and press **The box is emptied, next
-   order**. (With several sections switched on under **Machine**, the box turns to the next empty
-   section instead, so you can run orders back to back.)
+6. When it says the screws are in the box, press **Next order**. (With several sections switched
+   on under **Machine**, the box turns to the next empty section for each order.)
 
 **Orders** lists every finished order, **Stock** holds the count for each magazine, and **Machine**
 has a test for each motor and sensor, the Wi-Fi and every setting.
@@ -306,7 +305,7 @@ What changes from the web page, with no reflash and no rebuild:
 
 ## Testing
 
-- **308 automated checks** run the same firmware logic against a simulated machine, and compare
+- **319 automated checks** run the same firmware logic against a simulated machine, and compare
   what the firmware believes with what really fell into the simulated box (`make test` in
   `firmware/sim`).
 - **The web page** was run in a browser against the laptop simulator at laptop and phone sizes:

@@ -104,6 +104,14 @@ static void portal_setup(void) {
     CHECK(pm_hist_count() == 1); CHECK(SIM.box[0] == 5);
     if (pm_hist_at(0)) { CHECK(pm_hist_at(0)->ir1 == 5); CHECK(pm_hist_at(0)->result == PM_RES_UNVERIFIED); }
 
+    // with a single box, the next order starts without anyone saying the box was emptied
+    fresh(); CHECK(pm_order_add("M4x10", 2, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
+    CHECK(pm_hist_count() == 1); CHECK(pm_bay(0)->state == PM_BAY_READY);
+    CHECK(pm_order_add("M4x25", 3, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(400);
+    CHECK(status().active); advance(45000);
+    CHECK(pm_hist_count() == 2);
+    if (pm_hist_at(0)) CHECK(pm_hist_at(0)->ir1 == 3);
+
     // screws that cross the beam faster than the machine looks are still counted, each one once
     fresh(); SIM.quick = true;
     CHECK(pm_order_add("M4x25", 7, -1, "", NULL) == NULL); CHECK(pm_control("start") == NULL); advance(45000);
